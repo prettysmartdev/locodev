@@ -1,7 +1,7 @@
 # Work Item: Feature
 
 Title: Coordinated Git changes, group push and linked draft PRs
-Status: planned — prerequisites complete; bootstrap deferral retained as history
+Status: in progress — payload-aware retry prerequisite complete; Git workflow checkpoints remain planned
 Depends on: 0001, 0004, 0007
 
 ## Summary
@@ -25,13 +25,20 @@ As a developer changing interconnected repos, I want one shared branch name with
 
 0004 provides canonical working-file leases, crash fences and retained request deduplication in SQLite schema 2. Unsafe mutations require explicit shutdown; there is no live watcher pause/resume API. Separate Git worktrees have independent leases, so shared-ref/common-Git-directory exclusion must be added for coordinated Git mutations. Existing leases are internal engine mechanisms; expose a narrow shared interface rather than duplicating locks in application or frontend code.
 
-`Store::begin_request` currently compares command name and configuration generation, not full command arguments. Git retries must bind their reviewed refs, selections and group/step identity as well. Extend this shared contract with migration/compatibility tests; do not assume a retained request ID already validates its payload. Supervisor-owned lifecycle completion does not provide a durable worker for Git effects: define the owner and reconnection behavior for accepted Git operations.
+`Store::begin_request` now binds command, generation and a versioned argument fingerprint (database schema 3). The shared application fingerprints all typed command inputs; new Git commands must include their reviewed refs, selections and group/step identity in that exhaustive contract. Legacy schema-2 requests lack payload evidence and fail closed without losing their operations. Supervisor-owned lifecycle completion does not provide a durable worker for Git effects: define the owner and reconnection behavior for accepted Git operations.
+
+## Completed prerequisite: payload-aware request identity
+
+Implemented against merged PR #5 (`c067299`). Changed arguments now fail before effects, including `down` conflicts; identical retries preserve completed, failed and uncertain outcomes. SHA-256 with versioned length framing avoids persisting argument text. Migration retains legacy requests with an explicit unknown payload rather than guessing. Request retention remains bounded by the existing operation journal; no Git drafts or mutations ship in this checkpoint.
+
+Verification: application regressions cover browser target changes, apply review-token changes, identical replay, fresh requests and no dispatch on conflicts. Store tests cover schema-2 migration, reopen across all outcomes, generation/payload/version mismatches and concurrent conflicting requests. Validation on Linux: `make check` (65 tests), `cargo build --workspace --locked` and `git diff --check` pass. A fixed fingerprint vector guards version-1 compatibility. The full Git acceptance criteria below remain open.
+
 
 ## Implementation checkpoints
 
 1. Define the shared inspect/prepare/group command inputs/results and CLI grammar with concrete interactive/script examples before mutation. Reuse observations but perform fresh preflight of HEAD, index, worktree, upstream and remote state. Add a durable group/draft/per-repo-step store through `lcd-store` migrations. Protect unfinished drafts and uncertain effects from ordinary history pruning, with an explicit bounded retention policy.
 2. Add reviewed branch/staging/commit operations. Acquire worktree and shared Git metadata leases in deterministic order and revalidate the reviewed refs/index/selected content. Preserve unrelated staging and untracked files; specify whole-file versus partial-stage behavior and reject unsupported ambiguous selection before mutation. Use argument arrays and `--` or NUL-delimited pathspec input for filenames, including leading hyphens and newlines. Persist identity before effects and reconcile a commit that succeeded before its response was saved.
-3. Implement group pushes with explicit refspecs, durable per-repo outcomes and a worker/resume contract independent of terminal sessions. Observe uncertain remote results before retrying, preserving confirmed successes. Keep unsafe operations behind the existing explicit stop/run/restart policy; active watchers must never see half-applied changes. Extend shared payload-aware retry identity before Git mutations depend on it.
+3. Implement group pushes with explicit refspecs, durable per-repo outcomes and a worker/resume contract independent of terminal sessions. Observe uncertain remote results before retrying, preserving confirmed successes. Keep unsafe operations behind the existing explicit stop/run/restart policy; active watchers must never see half-applied changes. Include Git-specific reviewed inputs in the shared payload-aware retry identity before mutations depend on it.
 4. Add fakeable gh discovery/create/update adapters and CLI/TUI inline commit/PR editors. Require gh/auth for PR operations only, not local preparation/commit or Git-only push. Discover existing PRs by repository and head/base identity before creation. Re-read bodies before updating the owned sibling-link section, preserving unrelated edits. Make link updates independently retryable. 0008 now supplies the palette and typed presentation boundary; register Git actions there and extend `Command::from_arguments` and parity tests alongside the new group view/editors.
 
 This item can start now; 0008 is also complete. Optional profile defaults are not required for the initial workflow: explicit remote/base inputs and discovery can supply them. Any added fields must update strict validation, examples and `skills/locodev/SKILL.md` together. Keep automatic stash/reset/rebase/force-push out of the default flow; manual repair followed by reobserve/retry is a valid recovery path.

@@ -170,8 +170,12 @@ impl Application {
         if durable {
             let started = (|| -> Result<_> {
                 let mut db = Store::open(&engine.home.join("data/db.sqlite"))?;
-                let (id, previous) =
-                    db.begin_request(self.context.generation(), command.name(), Some(&request_id))?;
+                let (id, previous) = db.begin_request(
+                    self.context.generation(),
+                    command.name(),
+                    Some(&request_id),
+                    &command.request_fingerprint(),
+                )?;
                 Ok((db, id, previous))
             })();
             match started {
@@ -203,7 +207,14 @@ impl Application {
                     operation = Some(id);
                     progress(Progress::Started { operation: id });
                 }
-                Err(e) if matches!(command, Command::Down) => storage_error = Some(e),
+                Err(e)
+                    if matches!(command, Command::Down)
+                        && !e
+                            .downcast_ref::<lcd_store::StoreError>()
+                            .is_some_and(|e| e.kind == lcd_store::Failure::RequestConflict) =>
+                {
+                    storage_error = Some(e)
+                }
                 Err(e) => {
                     return Err(ApplicationError {
                         request_id: request_id.clone(),
