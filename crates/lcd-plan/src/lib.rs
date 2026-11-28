@@ -88,6 +88,54 @@ pub fn presence_requirements(
     }
     Ok(required)
 }
+/// Runtime dependents are invalidated in stable dependency-first order.
+pub fn affected(
+    profile: &Profile,
+    variant: &str,
+    changed: &std::collections::BTreeSet<String>,
+) -> Result<Vec<Step>> {
+    let mut invalid = changed.clone();
+    Ok(plan(profile, variant)?
+        .into_iter()
+        .filter(|step| {
+            let dependencies = &profile.repos[&step.repo].variants[&step.variant].dependencies;
+            if invalid.contains(&step.repo) || dependencies.keys().any(|d| invalid.contains(d)) {
+                invalid.insert(step.repo.clone());
+                true
+            } else {
+                false
+            }
+        })
+        .collect())
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    Present(String),
+    Build { repo: String, index: usize },
+    Launch(String),
+    Readiness(String),
+}
+/// The same phase plan is available to both presentation adapters.
+pub fn phases(profile: &Profile, variant: &str) -> Result<Vec<Phase>> {
+    let mut result: Vec<_> = presence_requirements(profile, variant)?
+        .into_keys()
+        .map(Phase::Present)
+        .collect();
+    for step in plan(profile, variant)? {
+        let config = &profile.repos[&step.repo].variants[&step.variant];
+        for index in 0..config.build.len() {
+            result.push(Phase::Build {
+                repo: step.repo.clone(),
+                index: index + 1,
+            });
+        }
+        result.push(Phase::Launch(step.repo.clone()));
+        if config.ready.is_some() {
+            result.push(Phase::Readiness(step.repo));
+        }
+    }
+    Ok(result)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +227,31 @@ mod tests {
         assert_eq!(
             presence_requirements(&p, "api_only").unwrap()["web"],
             vec!["api"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+    #[test]
+    fn affected_closure_is_dependency_ordered_and_presence_is_not_an_edge() {
+        let p = Profile::parse(include_str!("../../../examples/fullstack.toml")).unwrap();
+        let names = |changed: &str| {
+            affected(&p, "dev", &BTreeSet::from([changed.into()]))
+                .unwrap()
+                .into_iter()
+                .map(|s| s.repo)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("api"), ["api", "web"]);
+        assert_eq!(names("web"), ["web"]);
+        assert!(names("unselected").is_empty());
+        assert!(
+            phases(&p, "dev")
+                .unwrap()
+                .contains(&Phase::Launch("api".into()))
         );
     }
 }

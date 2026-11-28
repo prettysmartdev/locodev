@@ -26,7 +26,7 @@ web = "dev"
 
 See [the complete profile](examples/fullstack.toml) for commands, prerequisites, probes, tests, readiness, dependency requirements and service URLs. A selected variant must include every required dependency with the correct variant. Validation rejects unknown fields, missing references, conflicts and cycles before launching processes.
 
-For compiled services, use an ordered `build` array on the repo variant. Every build must succeed before launch, on both `up` and each lcd-managed restart. Build timeouts contribute to the startup budget; failures stop startup/reload and appear in `lcd logs <repo>`. No build-cache freshness is assumed.
+For compiled services, use an ordered `build` array on the repo variant. Every build must succeed before launch, on both `up` and each lcd-managed restart. Build timeouts contribute to the startup budget; failures stop the affected startup/reload and appear in `lcd logs <repo>`. No build-cache freshness is assumed.
 
 ```toml
 [repos.api.variants.dev]
@@ -40,7 +40,7 @@ watch = ["src", "Cargo.toml"]
 path = "schemas"
 ```
 
-`requires_present` checks a repo directory but never selects variants or runs that repo's prerequisites/build/start commands. A source-only repo may omit `variants`. Runtime `dependencies` still require explicit variant selections. If a presence-required repo is independently selected to run, that selection still applies. Presence alone does not watch files; cross-repo source watches remain planned. See [the complete compiled example](examples/compiled.toml).
+`requires_present` checks a repo directory but never selects variants or runs that repo's prerequisites/build/start commands. A source-only repo may omit `variants`. Runtime `dependencies` still require explicit variant selections. If a presence-required repo is independently selected to run, that selection still applies. Presence alone does not watch files. A managed consumer can declare `watch_inputs = { source_repo = ["src"] }` for a repository named in its `requires_present` or runtime `dependencies`; this never starts or builds a presence-only provider. See [the complete compiled example](examples/compiled.toml).
 
 Commands use `argv` arrays, optional `env` overrides, and `timeout_secs` (default 30 for finite commands). No shell interpolation is implicit. Service commands run until stopped; their timeout field is not a service lifetime. Readiness commands retry until their deadline. Repos without readiness commands report running, not verified application health.
 
@@ -85,7 +85,9 @@ Closing or crashing the CLI/TUI leaves the separate supervisor and services runn
 
 ## Reload and state
 
-`reload = "native"` lets Next.js, Tilt and other services own their rebuild/reload loop; lcd runs declared initial build steps only when it launches the service. `reload = "none"` leaves processes alone. To let lcd restart services, use `reload = "restart"` and an explicit `watch = ["src", "config.toml"]` list on the repo variant. This initial implementation polls those file contents every 500ms and rebuilds/restarts the entire selected graph when they change. Each restarted repo reruns its build commands before launching; a failed build never launches that repo with stale outputs. Avoid watching generated outputs or large directories.
+`reload = "native"` lets Next.js, Tilt and other services own their rebuild/reload loop; lcd runs declared initial build steps only when it launches the service. `reload = "none"` leaves processes alone. To let lcd restart services, use `reload = "restart"` and an explicit `watch = ["src", "config.toml"]` list on the repo variant. lcd scans metadata (inode, size, modification/change timestamps) every 100 ms and coalesces edits after 300 ms of quiet. Only changed managed consumers and their runtime dependent closure stop/rebuild/restart, in dependency/readiness order. Unaffected services stay running. Edits during builds are detected in the next scan; cycles never overlap. Each restarted repo reruns its build commands before launching. A failed build stops the affected closure, preserves other services, and reports degraded status; fix the inputs and edit a watched file to retry, or use `lcd down`.
+
+Use `watch_exclude = ["src/generated", "target"]` for relative subtree prefixes (no globs), applied within each watched repository. Declare cross-repo inputs with `watch_inputs = { source_repo = ["src"] }`. Paths must be relative without dot/parent components; symlinks are not followed. Each scan is capped at 10,000 visited entries and 64 directory levels across all consumers; file contents are never read. Overflow/permission errors are visible and trigger automatic rescan; narrow paths/exclude outputs to recover. Polling observes persistent metadata changes, not every transient write-and-delete between scans. Native services receive no source-triggered lcd restarts, though a changed runtime dependency can still require their restart.
 
 Data lives under `~/.locodev/data/`: SQLite operation history, supervisor sockets/locks, supervisor diagnostics and per-repo/per-generation log streams. `lcd logs` without a repo reads supervisor diagnostics. Live status comes from the supervisor, not historical SQLite events. Failed startup rolls back processes it launched; an unexpected service exit stops the rest of the environment. An unexpected foreground exit retains ownership fences because descendants may have escaped; inspect the recovery instructions before retrying up.
 
