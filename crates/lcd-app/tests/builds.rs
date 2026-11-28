@@ -66,10 +66,14 @@ prerequisites=[{{argv=["/must-not-execute"]}}]
     );
     let path = temp.path().join("profile.toml");
     fs::write(&path, profile).unwrap();
+    // Match EnvironmentContext::resolve: macOS temp paths may contain /var
+    // aliases for /private/var, while saved environment identities are canonical.
+    let path = path.canonicalize().unwrap();
+    let root = temp.path().canonicalize().unwrap();
     let make = || {
         Engine::new(
             Profile::read(&path).unwrap(),
-            temp.path().into(),
+            root.clone(),
             temp.path().join("home"),
             &path,
             "dev".into(),
@@ -283,8 +287,10 @@ fn reconnect_outside_workspace_uses_frozen_context_and_rejects_mislabeled_eviden
     let source = fs::read_to_string(&path).unwrap();
     fs::write(&path, source.replace("name=\"builds\"", "name=\"edited\"")).unwrap();
     let outside = tempfile::tempdir().unwrap();
+    let alias = outside.path().join("profile-alias.toml");
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
     let connected =
-        lcd_app::EnvironmentContext::connect(&path, outside.path(), client.home.clone(), None)
+        lcd_app::EnvironmentContext::connect(&alias, outside.path(), client.home.clone(), None)
             .unwrap();
     assert_eq!(connected.generation().id, client.generation());
     let desired =

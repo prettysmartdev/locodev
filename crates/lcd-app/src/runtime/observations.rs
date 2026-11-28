@@ -139,6 +139,10 @@ impl super::Runtime {
                         structured,
                     ),
                 )?;
+                ensure!(
+                    o.outcome != Outcome::OwnershipUnknown,
+                    lcd_engine::ownership::OwnershipLost::error(o.diagnostic.clone())
+                );
                 failed |= o.outcome != Outcome::Success;
                 if o.outcome != Outcome::Success {
                     failures.push(crate::evidence::display(

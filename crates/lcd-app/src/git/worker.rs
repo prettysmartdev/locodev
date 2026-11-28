@@ -11,11 +11,7 @@ impl Application {
         Store::open(&e.home.join("data/db.sqlite"))?.finish(
             &e.key,
             operation,
-            if result.is_ok() {
-                Outcome::Completed
-            } else {
-                Outcome::Failed
-            },
+            crate::tasks::worker_outcome(&result),
         )?;
         result
     }
@@ -218,6 +214,10 @@ impl Application {
             })();
             if let Err(error) = result {
                 g.repos[index].error = format!("{error:#}");
+                if error.is::<lcd_engine::ownership::OwnershipLost>() {
+                    self.save_group(id, &mut g)?;
+                    return Err(error);
+                }
                 failed = true;
             } else {
                 g.repos[index].error.clear();
@@ -252,6 +252,10 @@ impl Application {
                 })();
                 if let Err(error) = result {
                     repo.error = format!("{error:#}");
+                    if error.is::<lcd_engine::ownership::OwnershipLost>() {
+                        self.save_group(id, &mut g)?;
+                        return Err(error);
+                    }
                     failed = true;
                 } else {
                     repo.error.clear();

@@ -190,6 +190,7 @@ struct FakeHost {
     lose_response: Mutex<Option<String>>,
     pr_state: Mutex<Option<String>>,
     pr_head: Mutex<Option<String>>,
+    lose_ownership: Mutex<bool>,
 }
 impl lcd_engine::gh::GhRunner for FakeHost {
     fn execute(&self, path: &Path, args: &[&str]) -> Result<String> {
@@ -209,6 +210,11 @@ impl lcd_engine::gh::GhRunner for FakeHost {
                 })
             }
             ["pr", "create"] => {
+                if *self.lose_ownership.lock().unwrap() {
+                    return Err(lcd_engine::ownership::OwnershipLost::error(
+                        "fixture could not confirm child cleanup",
+                    ));
+                }
                 assert!(args.contains(&"--draft"));
                 let repo = value("--repo");
                 let url = format!("https://{repo}/pull/1");
@@ -334,6 +340,40 @@ fn created_repos(host: &FakeHost) -> Vec<String> {
         .filter(|call| call[0] == "pr" && call[1] == "create")
         .map(|call| call[call.iter().position(|s| s == "--repo").unwrap() + 1].clone())
         .collect()
+}
+#[test]
+fn lost_worker_ownership_stays_uncertain_and_stops_group_effects() {
+    let (_dir, mut app, host) = dependency_pr_fixture();
+    let revision = app.group("change").unwrap().revision;
+    let mut store = Store::open(&app.context.engine().home.join("data/db.sqlite")).unwrap();
+    let operation = store.begin(app.context.generation(), "git").unwrap();
+    app.context = Arc::new(
+        Arc::try_unwrap(app.context)
+            .ok()
+            .unwrap()
+            .with_operation(Some(operation)),
+    );
+    *host.lose_ownership.lock().unwrap() = true;
+    let error = app.git_worker_owned("change", "pr", revision).unwrap_err();
+    assert!(error.is::<lcd_engine::ownership::OwnershipLost>());
+    assert_eq!(created_repos(&host), ["github.com/fixture/b"]);
+    assert_eq!(
+        store
+            .snapshot(&app.context.engine().key)
+            .unwrap()
+            .operations[0]
+            .outcome,
+        Outcome::Uncertain
+    );
+    assert!(
+        app.group("change").unwrap().repos[1]
+            .error
+            .contains("child cleanup")
+    );
+    let result: Result<()> = Err(anyhow::anyhow!("ownership unknown in command output"));
+    assert_eq!(crate::tasks::worker_outcome(&result), Outcome::Failed);
+    let panic = app.owned_task::<()>(operation, || panic!("fixture panic"));
+    assert_eq!(crate::tasks::worker_outcome(&panic), Outcome::Uncertain);
 }
 #[test]
 fn dependency_pr_is_created_first_and_linked_in_the_initial_dependent_body() {
