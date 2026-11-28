@@ -8,7 +8,10 @@ license.workspace = true
 anyhow.workspace = true
 lcd-profile = { path = "../lcd-profile" }
 lcd-plan = { path = "../lcd-plan" }
-rusqlite.workspace = true
+lcd-store = { path = "../lcd-store" }
 fs2.workspace = true
 libc.workspace = true
 tempfile = "3"
+
+[dev-dependencies]
+rusqlite.workspace = true

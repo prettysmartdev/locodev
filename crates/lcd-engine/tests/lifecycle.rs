@@ -163,3 +163,42 @@ fn commands_capture_failures_and_bound_execution() {
             .contains("timed out")
     );
 }
+
+#[test]
+fn storage_failure_during_down_still_cleans_owned_processes_without_success_ack() {
+    let (temp, engine) = fixture("");
+    let path = temp.path().join("fixture.toml");
+    let client = Engine::new(
+        Profile::read(&path).unwrap(),
+        temp.path().into(),
+        temp.path().join("home"),
+        &path,
+        "dev".into(),
+    )
+    .unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let signal = cancel.clone();
+    let worker = thread::spawn(move || engine.supervise(signal));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.request("status").is_err() {
+        if Instant::now() > deadline {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            let result = worker.join();
+            panic!("fixture failed: {result:?}");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    let db = rusqlite::Connection::open(client.home.join("data/db.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER fail BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'injected storage failure');END;").unwrap();
+    let result = client.request("down");
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    worker.join().unwrap().unwrap();
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("owned services stopped")
+    );
+    assert_stopped(&temp);
+    assert!(!client.socket().exists());
+}

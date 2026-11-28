@@ -1,7 +1,7 @@
 # Work Item: Task
 
 Title: Shared application contracts and durable state
-Status: planned
+Status: completed
 Depends on: none
 
 ## Summary
@@ -63,3 +63,13 @@ Follow the [grand architecture](../architecture/grand-architecture.md). The work
 ## Documentation
 
 Update README/examples and relevant implementation guidance to match shipped behavior. Record verification and remaining acceptance cases here; keep the grand architecture purely about the ideal end state.
+
+## Completion evidence
+
+Implemented both checkpoints in `lcd-app` and `lcd-store`. CLI and TUI share typed requests and the catalogue; all TUI subprocess dispatch is removed. Context is immutable and supervisor startup receives the resolved source snapshot through a pipe. Validation retains its standalone static path. Browser failures retain usable URLs.
+
+Schema version 1 preserves bootstrap history in a transaction and separates desired state, generation fingerprints, uncertain intent, terminal outcomes and historical observations. Transactions keep operation/event writes atomic; bounded snapshots/replay detect retention gaps. Busy, full, corrupt and unsupported schemas are explicit failures. Live cleanup remains available when journaling fails, with no false success acknowledgement.
+
+Verification on Linux: `make check`, `cargo build --workspace --locked`, and `python3 scripts/smoke.py`. Added frontend request/catalogue parity, fake browser/process, immutable snapshot, migration/restart boundary, rollback, replay gap/pagination, busy/corrupt/disk-full and storage-failed shutdown coverage. The smoke test covers background startup, sibling reconnection, logs/URLs, two terminal sizes, detach/abrupt TUI exit, down and failed startup. macOS remains covered by the repository CI matrix, not locally exercised.
+
+Automatic orphan reconciliation, cancellation/leases, editable running generations and persisted recovery configuration remain owned by 0004; typed health/Git evidence and log-stream retention remain owned by 0007. Journal generation records deliberately retain fingerprints rather than argv/environment secrets. These are the existing subsequent-item boundaries, not claims of recovery or liveness from historical data.

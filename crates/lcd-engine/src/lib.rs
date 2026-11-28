@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
 use lcd_plan::{Step, plan, presence_requirements};
 use lcd_profile::{Command, Profile, Reload};
-use rusqlite::{Connection, params};
+use lcd_store::Store;
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
@@ -73,17 +73,8 @@ impl Engine {
             .join("data")
             .join(format!("{}-repo-{id}.log", self.key))
     }
-    fn database(&self) -> Result<Connection> {
-        let db = Connection::open(self.home.join("data/db.sqlite"))?;
-        db.busy_timeout(Duration::from_secs(5))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, environment TEXT NOT NULL, repo TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);")?;
-        Ok(db)
-    }
     fn record(&self, repo: &str, state: &str) -> Result<()> {
-        self.database()?.execute(
-            "INSERT INTO events(environment,repo,state) VALUES (?1,?2,?3)",
-            params![self.key, repo, state],
-        )?;
+        Store::open(&self.home.join("data/db.sqlite"))?.observe(&self.key, repo, state)?;
         Ok(())
     }
     pub fn request(&self, request: &str) -> Result<String> {
@@ -96,10 +87,15 @@ impl Engine {
         stream.shutdown(std::net::Shutdown::Write)?;
         let mut response = String::new();
         stream.read_to_string(&mut response)?;
+        ensure!(
+            !response.is_empty(),
+            "supervisor closed without acknowledging the request; outcome uncertain, inspect lcd logs"
+        );
+        ensure!(!response.starts_with("ERROR:"), "{response}");
         Ok(response)
     }
     pub fn status(&self) -> String {
-        self.request("status").unwrap_or_else(|_| "Environment stopped or supervisor unreachable. Run lcd up; inspect lcd logs for failures.\n".into())
+        self.request("status").unwrap_or_else(|_| "Environment state unknown: supervisor unavailable. Inspect lcd logs before starting services.\n".into())
     }
     pub fn check_paths(&self) -> Result<()> {
         for (name, users) in presence_requirements(&self.profile, &self.variant)? {
@@ -211,11 +207,14 @@ impl Engine {
                             .collect::<String>(),
                         "down" => {
                             running.stop();
-                            self.record("*", "stopped")?;
+                            let recorded = self.record("*", "stopped");
                             drop(_socket_guard);
                             drop(listener);
                             drop(_lock);
-                            stream.write_all(b"Environment stopped\n")?;
+                            match recorded {
+                                Ok(()) => stream.write_all(b"Environment stopped\n")?,
+                                Err(error) => stream.write_all(format!("ERROR: owned services stopped but observation could not be saved: {error:#}\n").as_bytes())?,
+                            }
                             return Ok(());
                         }
                         _ => "Unknown supervisor request\n".into(),
