@@ -376,12 +376,12 @@ impl Engine {
                                     lcd_store::Outcome::Failed,
                                 )?;
                                 self.record("*", &format!("reload failed: {error:#}"))?;
-                                *phase.lock().unwrap() = format!(
-                                    "degraded: reload failed for {names:?}: {error:#}; fix inputs and edit a watched file to retry, or lcd down"
-                                );
                                 for name in &names {
                                     self.set_repo_state(name, RepoState::Degraded, 0);
                                 }
+                                *phase.lock().unwrap() = format!(
+                                    "degraded: reload failed for {names:?}: {error:#}; fix inputs and edit a watched file to retry, or lcd down"
+                                );
                                 failed = names;
                             }
                         }

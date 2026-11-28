@@ -36,7 +36,7 @@ pub struct View {
 impl View {
     pub fn summary(&self) -> String {
         format!(
-            "Environment {} generation {} variant {}\n{}{}\n{}",
+            "Environment {} generation {} variant {}\n{}{}{}\n{}",
             self.environment,
             self.generation,
             self.variant,
@@ -51,6 +51,12 @@ impl View {
             } else {
                 ""
             },
+            self.proposed_variant
+                .as_ref()
+                .filter(|v| *v != &self.variant)
+                .map_or(String::new(), |v| format!(
+                    " · proposed variant {v} (preview before apply)"
+                )),
             self.notice
         )
     }

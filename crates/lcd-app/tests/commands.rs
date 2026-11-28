@@ -191,6 +191,13 @@ fn typed_preview_variant_selection_and_unknown_live_evidence() {
     fs::write(&path, format!("{source}\n[variants.other]\napi=\"dev\"\n")).unwrap();
     let selected = app.select_variant("other").unwrap();
     assert_eq!(selected.context().engine().variant, "dev");
+    assert!(
+        selected
+            .view()
+            .unwrap()
+            .summary()
+            .contains("proposed variant other")
+    );
     let preview = selected
         .execute(Command::Preview, |_| {})
         .unwrap()
