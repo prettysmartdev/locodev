@@ -1,6 +1,6 @@
 # locodev work items
 
-Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Items 0001, 0007, 0004, 0002 and 0008 are complete; 0003 is the remaining planned item with complete prerequisites. Completion evidence is recorded in each item.
+Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Items 0001, 0007, 0004, 0002 and 0008 are complete; 0003 is in progress: payload-aware retry identity is complete, and its Git workflow checkpoints remain planned. Completion evidence is recorded in each item.
 
 Local files are awman's task source. Copy [0000-template.md](0000-template.md) for new tasks. IDs are stable; implementation order follows dependencies, not numeric order. Complete each checkpoint with focused verification before proceeding. Run `make check` for code changes and proportionate checks for documentation-only work.
 
@@ -55,7 +55,8 @@ Verification for this review: source/test/document cross-checks, local link/refe
 | Read-only log attachment instead of stdin/PTY | Intentional contract, preserved by 0007; no implicit PTY feature request |
 | Scrolling, command discovery, per-repo roles/build progress and complete frontend parity | 0008 complete |
 | Reconnection during pending work and recovered stream/generation state | 0001 journal, 0004 ownership, 0007 streams, 0008 UI |
-| Coordinated Git operations, shared Git metadata exclusion and payload-aware retry identity | 0003 |
+| Coordinated Git operations and shared Git metadata exclusion | 0003 planned |
+| Payload-aware retry identity and legacy request migration | 0003 prerequisite complete |
 | Keeping static validation and profile-authoring skill aligned with schema | 0001 shared validator contract, 0002 dependency/build rules, 0004 profile generations; each schema change updates skills/locodev and examples |
 
 ## Consolidation record

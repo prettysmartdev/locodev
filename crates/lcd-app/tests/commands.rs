@@ -237,3 +237,70 @@ fn typed_preview_variant_selection_and_unknown_live_evidence() {
     assert_eq!(view.repos[0].progress.state, lcd_app::RepoState::Unknown);
     assert!(view.notice.contains("manual cleanup"));
 }
+
+#[test]
+fn retries_bind_arguments_before_effects_and_preserve_original_outcome() {
+    let (_dir, app, fake) = fixture(false);
+    let command = Command::Open {
+        repo: "api".into(),
+        name: "web".into(),
+    };
+    let original = app
+        .execute_request("browser", command.clone(), |_| {})
+        .unwrap();
+    let replay = app
+        .execute_request("browser", command.clone(), |_| panic!("retry dispatched"))
+        .unwrap();
+    assert_eq!(original.operation, replay.operation);
+    let before = app.snapshot().unwrap().cursor;
+    for changed in [
+        Command::Open {
+            repo: "other".into(),
+            name: "web".into(),
+        },
+        Command::Open {
+            repo: "api".into(),
+            name: "other".into(),
+        },
+        Command::Down,
+    ] {
+        let error = app
+            .execute_request("browser", changed, |_| panic!("conflict dispatched"))
+            .unwrap_err();
+        assert_eq!(error.outcome, Outcome::Failed);
+        assert!(error.message.contains("request conflict"), "{error:?}");
+        assert!(!error.message.contains("cleanup attempted"));
+    }
+    assert_eq!(app.snapshot().unwrap().cursor, before);
+    assert_eq!(fake.calls.lock().unwrap().len(), 1);
+    app.execute_request("new-browser", command, |_| {}).unwrap();
+    assert_eq!(fake.calls.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn apply_retry_cannot_substitute_a_different_review_token() {
+    let (_dir, app, fake) = fixture(false);
+    let command = Command::Apply {
+        generation: "old-review".into(),
+    };
+    let first = app
+        .execute_request("apply", command.clone(), |_| {})
+        .unwrap_err();
+    let retry = app
+        .execute_request("apply", command, |_| panic!("retry dispatched"))
+        .unwrap_err();
+    assert_eq!(first.operation, retry.operation);
+    assert!(retry.message.contains("effects not repeated"));
+    let changed = app
+        .execute_request(
+            "apply",
+            Command::Apply {
+                generation: "new-review".into(),
+            },
+            |_| panic!("conflict dispatched"),
+        )
+        .unwrap_err();
+    assert!(changed.message.contains("request conflict"));
+    assert!(fake.calls.lock().unwrap().is_empty());
+    assert_eq!(app.snapshot().unwrap().operations.len(), 1);
+}

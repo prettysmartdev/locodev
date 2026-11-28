@@ -181,17 +181,148 @@ fn request_retries_return_existing_outcomes_without_new_intents() {
         variant: "v".into(),
         configuration: "digest".into(),
     };
-    let (id, previous) = db.begin_request(&g, "up", Some("retry-id")).unwrap();
+    let (id, previous) = db
+        .begin_request(&g, "up", Some("retry-id"), "v1:payload")
+        .unwrap();
     assert!(previous.is_none());
     assert_eq!(
-        db.begin_request(&g, "up", Some("retry-id")).unwrap(),
+        db.begin_request(&g, "up", Some("retry-id"), "v1:payload")
+            .unwrap(),
         (id, Some(Outcome::Uncertain))
     );
     db.finish("e", id, Outcome::Completed).unwrap();
     assert_eq!(
-        db.begin_request(&g, "up", Some("retry-id")).unwrap(),
+        db.begin_request(&g, "up", Some("retry-id"), "v1:payload")
+            .unwrap(),
         (id, Some(Outcome::Completed))
     );
-    assert!(db.begin_request(&g, "down", Some("retry-id")).is_err());
+    assert!(
+        db.begin_request(&g, "down", Some("retry-id"), "v1:payload")
+            .is_err()
+    );
     assert_eq!(db.snapshot("e").unwrap().operations.len(), 1);
+}
+
+#[test]
+fn payload_identity_survives_restart_for_all_outcomes() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("db");
+    let g = generation();
+    for outcome in [Outcome::Uncertain, Outcome::Completed, Outcome::Failed] {
+        let request = format!("{outcome:?}");
+        let mut db = Store::open(&path).unwrap();
+        let (id, _) = db
+            .begin_request(&g, "open", Some(&request), "v1:original")
+            .unwrap();
+        if outcome != Outcome::Uncertain {
+            db.finish("env", id, outcome).unwrap();
+        }
+        let cursor = db.snapshot("env").unwrap().cursor;
+        drop(db);
+        let mut db = Store::open(&path).unwrap();
+        assert_eq!(
+            db.begin_request(&g, "open", Some(&request), "v1:original")
+                .unwrap(),
+            (id, Some(outcome))
+        );
+        for payload in ["v1:changed", "v2:original", ""] {
+            assert_eq!(
+                db.begin_request(&g, "open", Some(&request), payload)
+                    .unwrap_err()
+                    .kind,
+                Failure::RequestConflict
+            );
+        }
+        let mut changed = g.clone();
+        changed.id = "other-generation".into();
+        assert_eq!(
+            db.begin_request(&changed, "open", Some(&request), "v1:original")
+                .unwrap_err()
+                .kind,
+            Failure::RequestConflict
+        );
+        assert_eq!(db.snapshot("env").unwrap().cursor, cursor);
+    }
+}
+
+#[test]
+fn schema_two_requests_preserve_history_but_cannot_guess_payloads() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("db");
+    let mut store = Store::open(&path).unwrap();
+    let (id, _) = store
+        .begin_request(&generation(), "open", Some("legacy"), "v1:unknown")
+        .unwrap();
+    store.finish("env", id, Outcome::Completed).unwrap();
+    let cursor = store.snapshot("env").unwrap().cursor;
+    drop(store);
+    // Recreate exactly the schema-2 requests table, retaining its operation/journal.
+    let db = Connection::open(&path).unwrap();
+    db.execute_batch("ALTER TABLE requests DROP COLUMN payload; PRAGMA user_version=2;")
+        .unwrap();
+    drop(db);
+    let mut store = Store::open(&path).unwrap();
+    let error = store
+        .begin_request(&generation(), "open", Some("legacy"), "v1:unknown")
+        .unwrap_err();
+    assert_eq!(error.kind, Failure::RequestConflict);
+    assert!(error.to_string().contains("legacy request"));
+    let snapshot = store.snapshot("env").unwrap();
+    assert_eq!(snapshot.cursor, cursor);
+    assert_eq!(snapshot.operations[0].id, id);
+    assert_eq!(snapshot.operations[0].outcome, Outcome::Completed);
+    assert!(
+        store
+            .begin_request(&generation(), "open", Some("new"), "v1:known")
+            .unwrap()
+            .1
+            .is_none()
+    );
+    drop(store);
+    let db = Connection::open(&path).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
+}
+
+#[test]
+fn concurrent_requests_cannot_bind_one_id_to_two_payloads() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("db");
+    let first = Store::open(&path).unwrap();
+    let second = Store::open(&path).unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let workers: Vec<_> = [first, second]
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut store)| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                store.begin_request(
+                    &generation(),
+                    "open",
+                    Some("shared"),
+                    &format!("payload-{i}"),
+                )
+            })
+        })
+        .collect();
+    let results: Vec<_> = workers.into_iter().map(|w| w.join().unwrap()).collect();
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        results.iter().find_map(|r| r.as_ref().err()).unwrap().kind,
+        Failure::RequestConflict
+    );
+    assert_eq!(
+        Store::open(&path)
+            .unwrap()
+            .snapshot("env")
+            .unwrap()
+            .operations
+            .len(),
+        1
+    );
 }
