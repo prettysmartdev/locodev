@@ -28,6 +28,8 @@ use std::{
 mod control;
 pub mod generation;
 mod leases;
+mod ownership;
+use ownership::{exited, signal_owned};
 
 pub struct Engine {
     pub profile: Profile,
@@ -572,44 +574,4 @@ impl Drop for SocketGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
-}
-
-// WNOWAIT preserves the child identity (including a zombie) until group cleanup finishes.
-// A numeric PID cannot be recycled while this direct child remains unreaped.
-fn exited(child: &Child) -> std::io::Result<Option<std::process::ExitStatus>> {
-    use std::os::unix::process::ExitStatusExt;
-    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-    let result = unsafe {
-        libc::waitid(
-            libc::P_PID,
-            child.id(),
-            &mut info,
-            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-        )
-    };
-    if result != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if unsafe { info.si_pid() } == 0 {
-        return Ok(None);
-    }
-    let status = unsafe { info.si_status() };
-    Ok(Some(std::process::ExitStatus::from_raw(
-        if info.si_code == libc::CLD_EXITED {
-            status << 8
-        } else {
-            status
-        },
-    )))
-}
-
-fn signal_owned(child: &Child, signal: i32) -> Result<()> {
-    if unsafe { libc::kill(-(child.id() as i32), signal) } == -1 {
-        let error = std::io::Error::last_os_error();
-        ensure!(
-            error.raw_os_error() == Some(libc::ESRCH),
-            "ownership unknown: signal failed: {error}; preserve leases and inspect manually"
-        );
-    }
-    Ok(())
 }
