@@ -79,7 +79,8 @@ fn background_lifecycle_logs_lock_and_state() {
     }
     assert!(client.status().contains("api:dev  running"));
     assert!(
-        fs::read_to_string(client.repo_log("api"))
+        lcd_engine::logs::read(&client.repo_log("api"), None)
+            .map(|p| p.text)
             .unwrap()
             .contains("hello")
     );
@@ -201,4 +202,58 @@ fn storage_failure_during_down_still_cleans_owned_processes_without_success_ack(
     );
     assert_stopped(&temp);
     assert!(!client.socket().exists());
+}
+
+#[test]
+fn failed_readiness_evidence_does_not_stop_or_relabel_a_live_service() {
+    use lcd_engine::observations::{Kind, Outcome};
+    let (temp, engine) = fixture("");
+    let path = temp.path().join("fixture.toml");
+    let client = Engine::new(
+        Profile::read(&path).unwrap(),
+        temp.path().into(),
+        temp.path().join("home"),
+        &path,
+        "dev".into(),
+    )
+    .unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    // A guard cancels and joins even when an assertion fails.
+    struct Guard(
+        Arc<AtomicBool>,
+        Option<thread::JoinHandle<anyhow::Result<()>>>,
+    );
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            if let Some(t) = self.1.take() {
+                let _ = t.join();
+            }
+        }
+    }
+    let signal = cancel.clone();
+    let _guard = Guard(
+        cancel,
+        Some(thread::spawn(move || engine.supervise(signal))),
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.request("status").is_err() {
+        assert!(Instant::now() < deadline);
+        thread::yield_now();
+    }
+    fs::remove_file(temp.path().join("api/service.pid")).unwrap();
+    assert!(client.probe(false, |_| {}).is_err());
+    let evidence = client.evidence().unwrap();
+    assert!(
+        evidence
+            .iter()
+            .any(|o| o.kind == Kind::Readiness && o.outcome == Outcome::Failure)
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|o| o.kind == Kind::Liveness && o.outcome == Outcome::Success)
+    );
+    assert_eq!(client.variant, "dev");
+    assert!(client.request("down").unwrap().contains("stopped"));
 }

@@ -1,4 +1,5 @@
 //! Transactional history. Historical observations never establish live ownership.
+pub mod evidence;
 use rusqlite::{Connection, Error, ErrorCode, Transaction, params};
 use std::{fmt, path::Path, time::Duration};
 
@@ -123,6 +124,7 @@ pub struct Snapshot {
     pub generations: Vec<Generation>,
     pub operations: Vec<Operation>,
     pub observations: Vec<Observation>,
+    pub evidence: Vec<evidence::Observation>,
 }
 #[derive(Debug)]
 pub enum Replay {
@@ -209,6 +211,16 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    pub fn evidence(&mut self, environment: &str) -> Result<Vec<evidence::Observation>> {
+        Ok(self.snapshot(environment)?.evidence)
+    }
+    pub fn save_evidence(&mut self, environment: &str, e: &evidence::Observation) -> Result<()> {
+        let encoded = toml::to_string(e).map_err(|error| StoreError {
+            kind: Failure::Unavailable,
+            detail: error.to_string(),
+        })?;
+        self.observe(environment, &e.subject, &format!("evidence:{encoded}"))
+    }
     pub fn observe(&mut self, environment: &str, repo: &str, state: &str) -> Result<()> {
         let tx = self.0.transaction()?;
         tx.execute(
@@ -282,12 +294,23 @@ fn snapshot(tx: &Transaction<'_>, env: &str) -> Result<Snapshot> {
     let generations = tx.prepare("SELECT id,environment,profile,root,variant,configuration FROM generations WHERE environment=?1 ORDER BY id LIMIT 1025")?.query_map([env],|r|Ok(Generation{id:r.get(0)?,environment:r.get(1)?,profile:r.get(2)?,root:r.get(3)?,variant:r.get(4)?,configuration:r.get(5)?}))?.collect::<std::result::Result<Vec<_>,_>>()?;
     let operations = tx.prepare("SELECT id,generation,command,outcome FROM operations WHERE environment=?1 ORDER BY id DESC LIMIT 1024")?.query_map([env],|r|Ok(Operation{id:r.get(0)?,generation:r.get(1)?,command:r.get(2)?,outcome:Outcome::parse(&r.get::<_,String>(3)?)}))?.collect::<std::result::Result<Vec<_>,_>>()?;
     let observations = tx.prepare("SELECT id,repo,state,created_at FROM events WHERE environment=?1 ORDER BY id DESC LIMIT 1024")?.query_map([env],|r|Ok(Observation{sequence:r.get(0)?,repo:r.get(1)?,state:r.get(2)?,created_at:r.get(3)?}))?.collect::<std::result::Result<Vec<_>,_>>()?;
+    let mut seen = std::collections::BTreeSet::new();
+    let evidence = observations
+        .iter()
+        .filter_map(|o| {
+            o.state
+                .strip_prefix("evidence:")
+                .and_then(|s| toml::from_str::<evidence::Observation>(s).ok())
+        })
+        .filter(|e| seen.insert(format!("{}:{:?}", e.subject, e.kind)))
+        .collect();
     Ok(Snapshot {
         desired,
         cursor,
         generations,
         operations,
         observations,
+        evidence,
     })
 }
 

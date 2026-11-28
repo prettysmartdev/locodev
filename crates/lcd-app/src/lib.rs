@@ -67,6 +67,12 @@ impl Application {
     pub fn context(&self) -> &EnvironmentContext {
         &self.context
     }
+    pub fn log_page(path: &Path, cursor: Option<u64>) -> Result<lcd_engine::logs::Page> {
+        lcd_engine::logs::read(path, cursor)
+    }
+    pub fn observations(&self) -> Result<Vec<lcd_engine::observations::Observation>> {
+        self.context.engine().evidence()
+    }
     pub fn snapshot(&self) -> lcd_store::Result<lcd_store::Snapshot> {
         Store::open(&self.context.engine().home.join("data/db.sqlite"))?
             .snapshot(&self.context.engine().key)
@@ -212,6 +218,17 @@ impl Application {
             Command::Down => e.request("down")?,
             Command::Status => {
                 let mut text = e.status();
+                match self.observations() {
+                    Ok(observations) => {
+                        for mut observation in observations {
+                            if observation.generation != e.generation() {
+                                observation.outcome = lcd_engine::observations::Outcome::Stale;
+                            }
+                            text += &observation.display(lcd_engine::observations::now());
+                        }
+                    }
+                    Err(error) => text += &format!("Evidence unavailable: {error}\n"),
+                }
                 match self.snapshot() {
                     Ok(snapshot) => {
                         if let Some(operation) = snapshot.operations.first() {

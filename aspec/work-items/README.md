@@ -1,6 +1,6 @@
 # locodev work items
 
-Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Item 0001 is complete; the remaining items are planned. Completion evidence is recorded in each item.
+Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Items 0001 and 0007 are complete; the remaining items are planned. Completion evidence is recorded in each item.
 
 Local files are awman's task source. Copy [0000-template.md](0000-template.md) for new tasks. IDs are stable; implementation order follows dependencies, not numeric order. Complete each checkpoint with focused verification before proceeding. Run `make check` for code changes and proportionate checks for documentation-only work.
 
@@ -9,7 +9,7 @@ Local files are awman's task source. Copy [0000-template.md](0000-template.md) f
 | Order | Work item | Depends on | Scope |
 | --- | --- | --- | --- |
 | 1 | [0001 — Shared commands and durable state (complete)](0001-command-lifecycle.md) | — | Application API, immutable context, direct frontend dispatch, storage boundary/migrations and operation/event journal |
-| 2 | [0007 — Logs and state observations](0007-bounded-logs.md) | 0001 | Log retention/rotation/backpressure/replay, typed probes, freshness and health/Git/toolchain evidence |
+| 2 | [0007 — Logs and state observations (complete)](0007-bounded-logs.md) | 0001 | Log retention/rotation/backpressure/replay, typed probes, freshness and health/Git/toolchain evidence |
 | 3 | [0004 — Lifecycle, ownership and recovery](0004-responsive-lifecycle.md) | 0001, 0007 | Cancellation, repository leases, operation compatibility, profile generations and verified crash recovery |
 | 4 | [0002 — Builds and dependency-aware reload](0002-reload-observability.md) | 0001, 0004, 0007 | Build/presence/runtime requirements, bounded change detection, source watches, debounce and affected-dependent rebuild/restart |
 | 5 | [0008 — Complete terminal experience](0008-terminal-experience.md) | 0001, 0002, 0004, 0007 | CLI/TUI parity, role/build progress, scrolling/search, command palette and generation/recovery controls |
@@ -29,8 +29,8 @@ This is a valid default sequence. Git does not need to wait for all terminal pol
 | Provisional profile contracts, edited/deleted profiles and mismatched running variants | 0004 |
 | Whole-file polling, no debounce, whole-graph restart | 0002 |
 | Build phases, failed rebuild handling, presence-only dependencies and cross-repo input watches | 0002; baseline builds/presence checks are implemented, scheduling/schema extensions remain |
-| Unbounded logs and absent backpressure/cursor/rotation contracts | 0007 |
-| Raw state-probe output without typed meaning/freshness | 0007 |
+| Bounded logs, backpressure and cursor/rotation contracts | 0007 complete |
+| Typed state probes and freshness | 0007 complete |
 | Read-only log attachment instead of stdin/PTY | Intentional contract, preserved by 0007; no implicit PTY feature request |
 | Scrolling, command discovery, per-repo roles/build progress and complete frontend parity | 0008 |
 | Reconnection during pending work and recovered stream/generation state | 0001 journal, 0004 ownership, 0007 streams, 0008 UI |

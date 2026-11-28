@@ -37,6 +37,12 @@ dependencies={api="dev"}
     try:
         assert 'api:dev' in cli('status',cwd=root/'web')
         assert 'service-started' in cli('logs','api')
+        replay=subprocess.run(base+['logs','api','--print-cursor'],cwd=root/'api',capture_output=True,text=True,timeout=12)
+        assert replay.returncode==0,(replay.stdout,replay.stderr)
+        token=replay.stderr.strip()
+        assert token and cli('logs','api','--cursor',token)==''
+        wrong=subprocess.run(base+['logs','web','--cursor',token],cwd=root/'api',capture_output=True,text=True,timeout=12)
+        assert wrong.returncode!=0 and 'different repository or generation' in wrong.stderr
         assert 'http://localhost:3456/admin' in cli('urls')
         for rows,cols,crash in [(40,160,True),(12,40,False)]:
             master,slave=pty.openpty();fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',rows,cols,0,0))

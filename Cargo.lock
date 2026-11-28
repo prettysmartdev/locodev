@@ -627,7 +627,9 @@ dependencies = [
  "lcd-store",
  "libc",
  "rusqlite",
+ "serde",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -653,7 +655,9 @@ name = "lcd-store"
 version = "0.1.0"
 dependencies = [
  "rusqlite",
+ "serde",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

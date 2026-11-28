@@ -2,7 +2,6 @@ use crate::{BrowserAdapter, EnvironmentContext, ProcessAdapter};
 use anyhow::{Context, Result, bail};
 use lcd_engine::Engine;
 use std::{
-    fs::OpenOptions,
     io::{self, Write},
     process::{Command, Stdio},
     thread,
@@ -24,10 +23,6 @@ fn up(engine: &Engine, context: &EnvironmentContext) -> Result<()> {
         bail!("environment already running; use lcd down before selecting or starting a variant");
     }
     engine.check_paths()?;
-    let log = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(engine.log())?;
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg("--home")
@@ -41,8 +36,8 @@ fn up(engine: &Engine, context: &EnvironmentContext) -> Result<()> {
     command
         .arg("supervise")
         .stdin(Stdio::piped())
-        .stdout(log.try_clone()?)
-        .stderr(log);
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     use std::os::unix::process::CommandExt;
     // Detach the supervisor from this terminal session.
     unsafe {

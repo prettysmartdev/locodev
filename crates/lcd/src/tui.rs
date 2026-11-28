@@ -14,7 +14,7 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Tabs, Wrap},
 };
 use std::{
-    io::{self, IsTerminal, Read, Seek, SeekFrom},
+    io::{self, IsTerminal},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -40,6 +40,7 @@ pub fn run(app: Application) -> Result<()> {
     let steps = lcd_plan::plan(&engine.profile, &engine.variant)?;
     let titles: Vec<_> = steps.iter().map(|s| s.repo.clone()).collect();
     let mut selected = 0;
+    let mut log_views = std::collections::BTreeMap::<String, (Option<u64>, String)>::new();
     let mut selected_url = 0;
     let (tx, rx) = mpsc::channel();
     let mut busy = false;
@@ -97,24 +98,24 @@ pub fn run(app: Application) -> Result<()> {
             .map(|(i, (n, u))| format!("{} {n}: {u}", if i == selected_url { ">" } else { " " }))
             .collect::<Vec<_>>()
             .join("\n");
+        let evidence = status
+            .lines()
+            .filter(|line| line.starts_with(&format!("{} ", step.repo)))
+            .take(6)
+            .collect::<Vec<_>>()
+            .join("\n");
         let details = format!(
-            "{}\nVariant: {} · Reload: {:?}\nCommand: {:?}\nDependencies: {:?} · Present: {:?}\nBuild: {:?}\n{}",
+            "{}\nVariant: {} · Reload: {:?}\n{}\n{}",
             engine.root.join(&repo.path).display(),
             step.variant,
             repo.variants[&step.variant].reload,
-            repo.variants[&step.variant].command.argv,
-            repo.variants[&step.variant].dependencies,
-            repo.variants[&step.variant].requires_present,
-            repo.variants[&step.variant]
-                .build
-                .iter()
-                .map(|c| &c.argv)
-                .collect::<Vec<_>>(),
+            evidence,
             outcome
         );
         let details = format!("{details}\n{url_text}");
-        let logs = tail(&engine.repo_log(&step.repo))
-            .unwrap_or_else(|_| "No logs yet. Ctrl+U to start.".into());
+        let view = log_views.entry(step.repo.clone()).or_default();
+        let logs = tail(&engine.repo_log(&step.repo), view)
+            .unwrap_or_else(|error| format!("Logs unavailable: {error}. Retry after lcd up."));
         terminal.draw(|frame| {
             let areas=Layout::vertical([Constraint::Length(3),Constraint::Length(5),Constraint::Length(11),Constraint::Min(3),Constraint::Length(3)]).split(frame.area());
             frame.render_widget(Tabs::new(titles.clone()).select(selected).highlight_style(Style::default().fg(Color::Cyan)).block(Block::bordered().title(format!("lcd · {} / {}",engine.profile.name,engine.variant))),areas[0]);
@@ -159,6 +160,7 @@ pub fn run(app: Application) -> Result<()> {
                             if let Progress::Message { text, .. } = event {
                                 output += &text;
                                 output.push('\n');
+                                bound_text(&mut output);
                             }
                         });
                         let text = match result {
@@ -187,13 +189,26 @@ pub fn run(app: Application) -> Result<()> {
     }
     Ok(())
 }
-fn tail(path: &std::path::Path) -> Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    file.seek(SeekFrom::Start(len.saturating_sub(32 * 1024)))?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
-    Ok(safe_text(&String::from_utf8_lossy(&bytes)))
+fn bound_text(text: &mut String) {
+    if text.len() > 32768 {
+        let mut start = text.len() - 32768;
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        text.drain(..start);
+    }
+}
+fn tail(path: &std::path::Path, view: &mut (Option<u64>, String)) -> Result<String> {
+    let page = Application::log_page(path, view.0)?;
+    view.0 = Some(page.cursor);
+    if page.gap {
+        view.1.clear();
+        view.1
+            .push_str("[lcd] log gap: expired output; resumed retained range\n");
+    }
+    view.1.push_str(&page.text);
+    bound_text(&mut view.1);
+    Ok(view.1.clone())
 }
 
 pub(crate) fn shortcut(key: char) -> Option<Command> {
