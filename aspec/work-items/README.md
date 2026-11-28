@@ -66,3 +66,7 @@ Former 0005 (durable state) is included in 0001. Former 0006 (leases), 0010 (rec
 ## Completion discipline
 
 Close an item only when its acceptance criteria pass and user documentation matches actual behavior. Record unresolved cases here or in a specifically linked follow-up, never as progress notes in the ideal architecture. Preserve working frontend detach/reconnect and static checker non-execution guarantees. A future API, arbitrary daemon adoption and interactive service stdin/PTY remain outside scope.
+
+## Architecture remediation after 0003
+
+[0012 — Architecture review remediation](0012-architecture-remediation.md) closes the cross-cutting review findings: application-owned lifecycle policy, explicit storage transitions, detached/cancellable finite work, verified generation and PR evidence, asynchronous drafts and scoped Git leases. It also adds named artifact-only requirements and an automated workspace dependency-layer guard. Its evidence supersedes earlier statements that artifact-only builds and finite-operation cancellation are unimplemented.

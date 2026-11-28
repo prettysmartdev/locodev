@@ -3,9 +3,11 @@
 Run checks from the repository root:
 
 ```sh
-make check  # formatting, clippy, tests
+make check  # dependency layers, formatting, clippy, tests
 make build
 ```
+
+`make` and `scripts/cargo` bootstrap the pinned Rust toolchain when Cargo is absent; first use requires curl and network access. The development image includes the C compiler, make, Python and Rust components. For reusable cloud configurations, use that image or run `make build` during setup.
 
 The pinned Rust toolchain and Cargo.lock make local and CI checks consistent. Linux and macOS CI run the same small suite. Tests use temporary profiles and local fixture processes, never your development environments.
 

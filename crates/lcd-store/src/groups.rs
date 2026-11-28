@@ -108,6 +108,7 @@ mod tests {
         let path = dir.path().join("db.sqlite");
         let mut db = Store::open(&path).unwrap();
         let mut group = Group {
+            generation: "fixture".into(),
             revision: 0,
             branch: "feature".into(),
             started: true,

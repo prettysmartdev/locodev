@@ -1,0 +1,16 @@
+#!/bin/sh
+# Bootstrap the pinned toolchain on minimal cloud images; never change HOME.
+set -eu
+if command -v cargo >/dev/null 2>&1; then
+    exec cargo "$@"
+fi
+setup_root="${XDG_CACHE_HOME:-$HOME/.cache}/locodev/rust"
+export CARGO_HOME="$setup_root/cargo"
+export RUSTUP_HOME="$setup_root/rustup"
+if [ ! -x "$CARGO_HOME/bin/cargo" ]; then
+    mkdir -p "$setup_root"
+    curl --fail --silent --show-error --location --retry 3 https://sh.rustup.rs -o "$setup_root/rustup-init.sh"
+    sh "$setup_root/rustup-init.sh" -y --no-modify-path --profile minimal --default-toolchain none
+fi
+# rustup reads the version and components from the repository's rust-toolchain.toml.
+exec "$CARGO_HOME/bin/cargo" "$@"

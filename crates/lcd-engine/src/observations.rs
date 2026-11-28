@@ -28,7 +28,7 @@ pub fn execute_cancel(
     cwd: &Path,
     cancelled: &std::sync::atomic::AtomicBool,
 ) -> Execution {
-    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) || crate::cancellation::cancelled() {
         return Execution {
             outcome: Outcome::Failure,
             diagnostic: "cancelled before launch".into(),
@@ -100,7 +100,8 @@ pub fn execute_cancel(
             Err(_) => break Outcome::Unavailable,
             _ => (),
         }
-        if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        if cancelled.load(std::sync::atomic::Ordering::Relaxed) || crate::cancellation::cancelled()
+        {
             break Outcome::Failure;
         }
         if Instant::now() >= deadline {
@@ -129,12 +130,12 @@ pub fn execute_cancel(
     if truncated {
         diagnostic.push_str("\n[diagnostic truncated at 64 KiB]");
     }
-    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) || crate::cancellation::cancelled() {
         diagnostic.insert_str(0, "cancelled; ");
     }
     if let Err(error) = cleanup {
         return Execution {
-            outcome: Outcome::Unavailable,
+            outcome: Outcome::OwnershipUnknown,
             diagnostic: format!("ownership unknown: {error:#}"),
         };
     }
@@ -286,150 +287,5 @@ mod git_tests {
             .unwrap();
         assert!(!merged.status.success());
         assert!(git(tmp.path()).diagnostic.contains("conflicted=true"));
-    }
-}
-
-use anyhow::{Result, ensure};
-use lcd_plan::{plan, presence_requirements};
-use lcd_store::Store;
-impl crate::Engine {
-    pub fn evidence(&self) -> Result<Vec<self::Observation>> {
-        let mut evidence = Store::open(&self.home.join("data/db.sqlite"))?.evidence(&self.key)?;
-        let live = self.request("ready").is_ok_and(|s| s == "ready");
-        for step in plan(&self.profile, &self.variant)? {
-            evidence.push(self::Observation {
-                kind: self::Kind::Liveness,
-                subject: step.repo,
-                generation: self.generation(),
-                timestamp: self::now(),
-                outcome: if live {
-                    self::Outcome::Success
-                } else {
-                    self::Outcome::Unknown
-                },
-                diagnostic: if live {
-                    "live supervisor reports running"
-                } else {
-                    "supervisor unavailable; history does not establish liveness"
-                }
-                .into(),
-            });
-        }
-        Ok(evidence)
-    }
-    pub(crate) fn save_probe(
-        &self,
-        subject: &str,
-        kind: self::Kind,
-        result: self::Execution,
-    ) -> Result<self::Observation> {
-        let observation = self::Observation {
-            kind,
-            subject: subject.into(),
-            generation: self.generation(),
-            timestamp: self::now(),
-            outcome: result.outcome,
-            diagnostic: result.diagnostic,
-        };
-        Store::open(&self.home.join("data/db.sqlite"))?.save_evidence(&self.key, &observation)?;
-        Ok(observation)
-    }
-    pub fn probe(&self, doctor: bool, mut progress: impl FnMut(String)) -> Result<()> {
-        use self::{Execution, Kind, Outcome};
-        let mut failed = false;
-        let mut failures = Vec::new();
-        for (name, _) in presence_requirements(&self.profile, &self.variant)? {
-            let present = self.root.join(&self.profile.repos[&name].path).is_dir();
-            let o = self.save_probe(
-                &name,
-                Kind::Presence,
-                Execution {
-                    outcome: if present {
-                        Outcome::Success
-                    } else {
-                        Outcome::Failure
-                    },
-                    diagnostic: if present {
-                        "present"
-                    } else {
-                        "missing; clone repository at configured path"
-                    }
-                    .into(),
-                },
-            )?;
-            failed |= !present;
-            progress(o.display(self::now()));
-        }
-        for step in plan(&self.profile, &self.variant)? {
-            let repo = &self.profile.repos[&step.repo];
-            let variant = &repo.variants[&step.variant];
-            let cwd = self.root.join(&repo.path);
-            let checks = if doctor {
-                repo.prerequisites
-                    .iter()
-                    .map(|c| (Kind::Prerequisite, c, false))
-                    .collect::<Vec<_>>()
-            } else {
-                repo.probe
-                    .iter()
-                    .map(|c| {
-                        (
-                            Kind::State,
-                            c,
-                            repo.probe_format == lcd_profile::ProbeFormat::Structured,
-                        )
-                    })
-                    .chain(variant.ready.iter().map(|c| {
-                        (
-                            Kind::Readiness,
-                            c,
-                            variant.ready_format == lcd_profile::ProbeFormat::Structured,
-                        )
-                    }))
-                    .collect()
-            };
-            if !doctor && variant.ready.is_none() {
-                progress(
-                    self.save_probe(
-                        &step.repo,
-                        Kind::Readiness,
-                        Execution {
-                            outcome: Outcome::Unknown,
-                            diagnostic: "no readiness criterion configured".into(),
-                        },
-                    )?
-                    .display(self::now()),
-                );
-            }
-            for (index, (kind, command, structured)) in checks.into_iter().enumerate() {
-                let subject = if doctor {
-                    format!("{} prerequisite {}", step.repo, index + 1)
-                } else {
-                    step.repo.clone()
-                };
-                let o = self.save_probe(
-                    &subject,
-                    kind,
-                    self::interpret(self::execute(command, &cwd), structured),
-                )?;
-                failed |= o.outcome != Outcome::Success;
-                if o.outcome != Outcome::Success {
-                    failures.push(o.display(self::now()));
-                }
-                progress(o.display(self::now()));
-            }
-            if !doctor {
-                progress(
-                    self.save_probe(&step.repo, Kind::Repository, self::git(&cwd))?
-                        .display(self::now()),
-                );
-            }
-        }
-        ensure!(
-            !failed,
-            "one or more checks failed: {}; inspect typed evidence and retry lcd probe or lcd doctor",
-            failures.join("; ")
-        );
-        Ok(())
     }
 }

@@ -12,6 +12,7 @@ pub struct Preview {
 }
 #[derive(Debug, Clone)]
 pub struct RepoView {
+    pub artifact: Option<String>,
     pub name: String,
     pub variant: Option<String>,
     pub path: PathBuf,
@@ -82,6 +83,12 @@ impl RepoView {
                     format!("{:?}", self.progress.state)
                 }
             ),
+            None if self.artifact.is_some() => format!(
+                "{}: artifact {} ({:?})",
+                self.name,
+                self.artifact.as_deref().unwrap_or(""),
+                self.progress.state
+            ),
             None => format!(
                 "{}: present-only ({})",
                 self.name,
@@ -100,7 +107,7 @@ impl RepoView {
             text += &format!("{name}: {url}\n");
         }
         for evidence in &self.evidence {
-            text += &evidence.display(now());
+            text += &crate::evidence::display(evidence, now());
         }
         text
     }
@@ -208,7 +215,17 @@ impl Application {
                         o
                     })
                     .collect();
+                let artifact = lcd_plan::plan(&e.profile, &e.variant)
+                    .unwrap_or_default()
+                    .iter()
+                    .find_map(|s| {
+                        e.profile.repos[&s.repo].variants[&s.variant]
+                            .requires_build
+                            .get(&name)
+                            .cloned()
+                    });
                 RepoView {
+                    artifact,
                     name,
                     variant,
                     present: path.is_dir(),

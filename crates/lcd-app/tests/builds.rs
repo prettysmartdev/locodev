@@ -1,4 +1,4 @@
-use lcd_engine::Engine;
+use lcd_app::runtime::Runtime as Engine;
 use lcd_profile::Profile;
 use std::{
     fs,
@@ -66,10 +66,14 @@ prerequisites=[{{argv=["/must-not-execute"]}}]
     );
     let path = temp.path().join("profile.toml");
     fs::write(&path, profile).unwrap();
+    // Match EnvironmentContext::resolve: macOS temp paths may contain /var
+    // aliases for /private/var, while saved environment identities are canonical.
+    let path = path.canonicalize().unwrap();
+    let root = temp.path().canonicalize().unwrap();
     let make = || {
         Engine::new(
             Profile::read(&path).unwrap(),
-            temp.path().into(),
+            root.clone(),
             temp.path().join("home"),
             &path,
             "dev".into(),
@@ -188,9 +192,9 @@ watch=["input"]
     engine.profile = Profile::parse(&source).unwrap();
     let client = Engine::new(
         Profile::parse(&source).unwrap(),
-        temp.path().into(),
-        temp.path().join("home"),
-        &path,
+        engine.root.clone(),
+        engine.home.clone(),
+        &engine.profile_path,
         "dev".into(),
     )
     .unwrap();
@@ -267,4 +271,134 @@ fn edits_during_a_blocked_rebuild_are_retained_for_another_cycle() {
         "third"
     );
     assert!(client.request("down").unwrap().contains("stopped"));
+}
+
+#[test]
+fn reconnect_outside_workspace_uses_frozen_context_and_rejects_mislabeled_evidence() {
+    let (temp, engine, client) = fixture();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let signal = cancel.clone();
+    let _worker = Supervisor {
+        cancel,
+        thread: Some(thread::spawn(move || engine.supervise(signal))),
+    };
+    wait_until(|| client.request("ready").is_ok_and(|s| s == "ready"));
+    let path = temp.path().join("profile.toml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, source.replace("name=\"builds\"", "name=\"edited\"")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let alias = outside.path().join("profile-alias.toml");
+    std::os::unix::fs::symlink(&path, &alias).unwrap();
+    let connected =
+        lcd_app::EnvironmentContext::connect(&alias, outside.path(), client.home.clone(), None)
+            .unwrap();
+    assert_eq!(connected.generation().id, client.generation());
+    let desired =
+        lcd_app::EnvironmentContext::resolve(&path, outside.path(), client.home.clone(), None)
+            .unwrap();
+    assert_ne!(desired.generation().id, client.generation());
+    assert!(
+        desired
+            .engine()
+            .evidence()
+            .unwrap()
+            .iter()
+            .filter(|o| o.kind == lcd_store::evidence::Kind::Liveness)
+            .all(|o| o.outcome == lcd_store::evidence::Outcome::Unknown)
+    );
+    fs::write(&path, "invalid source").unwrap();
+    assert!(
+        lcd_app::EnvironmentContext::connect(&path, outside.path(), client.home.clone(), None)
+            .is_ok()
+    );
+    client.down().unwrap();
+}
+
+#[test]
+fn diagnostic_words_do_not_turn_build_failure_into_lost_ownership() {
+    let (temp, mut engine, _) = fixture();
+    engine
+        .profile
+        .repos
+        .get_mut("api")
+        .unwrap()
+        .variants
+        .get_mut("dev")
+        .unwrap()
+        .build[0]
+        .argv = vec![
+        "sh".into(),
+        "-c".into(),
+        "echo 'exited panicked ownership unknown'; exit 1".into(),
+    ];
+    assert!(engine.supervise(Arc::new(AtomicBool::new(false))).is_err());
+    assert!(
+        fs::read_dir(temp.path().join("home/data"))
+            .unwrap()
+            .all(|e| e.unwrap().path().extension().is_none_or(|e| e != "owner"))
+    );
+}
+
+#[test]
+fn artifact_only_provider_builds_before_consumer_and_failure_blocks_launch() {
+    for fail in [false, true] {
+        let (temp, mut engine, client) = fixture();
+        let source = engine.profile.repos.get_mut("source").unwrap();
+        source.prerequisites.clear();
+        source.artifacts.insert(
+            "client".into(),
+            vec![lcd_profile::Command {
+                argv: vec![
+                    "sh".into(),
+                    "-c".into(),
+                    if fail {
+                        "exit 1"
+                    } else {
+                        "echo generated > output"
+                    }
+                    .into(),
+                ],
+                env: Default::default(),
+                timeout_secs: 2,
+            }],
+        );
+        let variant = engine
+            .profile
+            .repos
+            .get_mut("api")
+            .unwrap()
+            .variants
+            .get_mut("dev")
+            .unwrap();
+        variant
+            .requires_build
+            .insert("source".into(), "client".into());
+        variant.build[0].argv = vec![
+            "sh".into(),
+            "-c".into(),
+            "cp ../source/output artifact".into(),
+        ];
+        lcd_plan::validate_all(&engine.profile).unwrap();
+        if fail {
+            assert!(engine.supervise(Arc::new(AtomicBool::new(false))).is_err());
+            assert!(!temp.path().join("api/pid").exists());
+        } else {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let signal = cancel.clone();
+            let _worker = Supervisor {
+                cancel,
+                thread: Some(thread::spawn(move || engine.supervise(signal))),
+            };
+            wait_until(|| {
+                fs::read_to_string(temp.path().join("api/started"))
+                    .is_ok_and(|s| s == "generated\n")
+            });
+            assert!(!temp.path().join("source/pid").exists());
+            assert!(
+                client
+                    .acquire_leases(&[temp.path().join("source")], false, false)
+                    .is_err()
+            );
+        }
+    }
 }

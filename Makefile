@@ -1,14 +1,15 @@
 .PHONY: check test build fmt
 check:
-	cargo fmt --all --check
-	cargo clippy --workspace --all-targets --locked -- -D warnings
-	cargo test --workspace --locked
+	python3 scripts/check-layers.py
+	./scripts/cargo fmt --all --check
+	./scripts/cargo clippy --workspace --all-targets --locked -- -D warnings
+	./scripts/cargo test --workspace --locked
 
 test:
-	cargo test --workspace --locked
+	./scripts/cargo test --workspace --locked
 
 build:
-	cargo build --workspace --locked
+	./scripts/cargo build --workspace --locked
 
 fmt:
-	cargo fmt --all
+	./scripts/cargo fmt --all

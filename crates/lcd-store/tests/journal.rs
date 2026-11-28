@@ -328,3 +328,46 @@ fn concurrent_requests_cannot_bind_one_id_to_two_payloads() {
         1
     );
 }
+
+#[test]
+fn desired_transition_is_explicit_and_atomic_with_intent() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("db")).unwrap();
+    let g = generation();
+    store.begin(&g, "up").unwrap();
+    assert!(store.snapshot("env").unwrap().desired.is_none());
+    store
+        .begin_transition(
+            &g,
+            "custom-lifecycle-command",
+            Some("transition"),
+            "v1",
+            Some(lcd_store::DesiredState::Running {
+                generation: g.id.clone(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        store.snapshot("env").unwrap().desired,
+        Some(lcd_store::DesiredState::Running {
+            generation: g.id.clone()
+        })
+    );
+    assert!(
+        store
+            .begin_transition(
+                &g,
+                "different",
+                Some("transition"),
+                "v2",
+                Some(lcd_store::DesiredState::Stopped {
+                    generation: g.id.clone()
+                })
+            )
+            .is_err()
+    );
+    assert_eq!(
+        store.snapshot("env").unwrap().desired,
+        Some(lcd_store::DesiredState::Running { generation: g.id })
+    );
+}
