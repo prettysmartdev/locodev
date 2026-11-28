@@ -188,9 +188,12 @@ struct FakeHost {
     fail_link: Mutex<bool>,
     fail_create: Mutex<Option<String>>,
     lose_response: Mutex<Option<String>>,
+    pr_state: Mutex<Option<String>>,
+    pr_head: Mutex<Option<String>>,
+    lose_ownership: Mutex<bool>,
 }
 impl lcd_engine::gh::GhRunner for FakeHost {
-    fn execute(&self, _: &Path, args: &[&str]) -> Result<String> {
+    fn execute(&self, path: &Path, args: &[&str]) -> Result<String> {
         self.calls
             .lock()
             .unwrap()
@@ -201,12 +204,17 @@ impl lcd_engine::gh::GhRunner for FakeHost {
             ["pr", "list"] => {
                 let repo = value("--repo");
                 Ok(if self.created.lock().unwrap().contains(repo) {
-                    format!("https://{repo}/pull/1")
+                    serde_json::json!([{"url": format!("https://{repo}/pull/1"), "state": self.pr_state.lock().unwrap().as_deref().unwrap_or("OPEN"), "headRefOid": self.pr_head.lock().unwrap().clone().unwrap_or_else(|| text(path, &["rev-parse", "HEAD"]).unwrap()), "body": self.bodies.lock().unwrap().get(&format!("https://{repo}/pull/1")).cloned().unwrap_or_default()}]).to_string()
                 } else {
-                    String::new()
+                    "[]".into()
                 })
             }
             ["pr", "create"] => {
+                if *self.lose_ownership.lock().unwrap() {
+                    return Err(lcd_engine::ownership::OwnershipLost::error(
+                        "fixture could not confirm child cleanup",
+                    ));
+                }
                 assert!(args.contains(&"--draft"));
                 let repo = value("--repo");
                 let url = format!("https://{repo}/pull/1");
@@ -334,6 +342,40 @@ fn created_repos(host: &FakeHost) -> Vec<String> {
         .collect()
 }
 #[test]
+fn lost_worker_ownership_stays_uncertain_and_stops_group_effects() {
+    let (_dir, mut app, host) = dependency_pr_fixture();
+    let revision = app.group("change").unwrap().revision;
+    let mut store = Store::open(&app.context.engine().home.join("data/db.sqlite")).unwrap();
+    let operation = store.begin(app.context.generation(), "git").unwrap();
+    app.context = Arc::new(
+        Arc::try_unwrap(app.context)
+            .ok()
+            .unwrap()
+            .with_operation(Some(operation)),
+    );
+    *host.lose_ownership.lock().unwrap() = true;
+    let error = app.git_worker_owned("change", "pr", revision).unwrap_err();
+    assert!(error.is::<lcd_engine::ownership::OwnershipLost>());
+    assert_eq!(created_repos(&host), ["github.com/fixture/b"]);
+    assert_eq!(
+        store
+            .snapshot(&app.context.engine().key)
+            .unwrap()
+            .operations[0]
+            .outcome,
+        Outcome::Uncertain
+    );
+    assert!(
+        app.group("change").unwrap().repos[1]
+            .error
+            .contains("child cleanup")
+    );
+    let result: Result<()> = Err(anyhow::anyhow!("ownership unknown in command output"));
+    assert_eq!(crate::tasks::worker_outcome(&result), Outcome::Failed);
+    let panic = app.owned_task::<()>(operation, || panic!("fixture panic"));
+    assert_eq!(crate::tasks::worker_outcome(&panic), Outcome::Uncertain);
+}
+#[test]
 fn dependency_pr_is_created_first_and_linked_in_the_initial_dependent_body() {
     let (_dir, app, host) = dependency_pr_fixture();
     let group = app.group("change").unwrap();
@@ -343,9 +385,9 @@ fn dependency_pr_is_created_first_and_linked_in_the_initial_dependent_body() {
         ["github.com/fixture/b", "github.com/fixture/a"]
     );
     let bodies = host.bodies.lock().unwrap();
-    assert_eq!(
-        bodies["https://github.com/fixture/b/pull/1"],
-        "Body with `code` and $dollar\n\n"
+    assert!(
+        bodies["https://github.com/fixture/b/pull/1"]
+            .starts_with("Body with `code` and $dollar\n\n")
     );
     assert!(
         bodies["https://github.com/fixture/a/pull/1"]
@@ -438,4 +480,85 @@ fn worker_acceptance_requires_durable_phase_and_preserves_drafts_on_early_exit()
     // callers must reconcile the saved group rather than silently resubmit it.
     app.await_git_acceptance("acceptance", "commit", revision, &mut Exited)
         .unwrap();
+}
+
+#[test]
+fn historical_pr_is_not_adopted_and_wrong_open_head_blocks_submission() {
+    for state in ["CLOSED", "MERGED", "OPEN"] {
+        let (_dir, app, host) = dependency_pr_fixture();
+        host.created
+            .lock()
+            .unwrap()
+            .insert("github.com/fixture/a".into());
+        *host.pr_state.lock().unwrap() = Some(state.into());
+        *host.pr_head.lock().unwrap() = Some("old-commit".into());
+        let group = app.group("change").unwrap();
+        let result = app.git_worker("change", "pr", group.revision);
+        if state == "OPEN" {
+            assert!(result.is_err());
+            assert!(!created_repos(&host).iter().any(|r| r.ends_with("/a")));
+        } else {
+            result.unwrap();
+            assert!(created_repos(&host).iter().any(|r| r.ends_with("/a")));
+        }
+    }
+}
+#[test]
+fn changed_generation_cannot_resume_a_reviewed_group() {
+    let (dir, app) = fixture();
+    let group = reviewed(&app);
+    let file = dir.path().join("profile.toml");
+    fs::write(
+        &file,
+        fs::read_to_string(&file)
+            .unwrap()
+            .replace("name=\"git\"", "name=\"changed\""),
+    )
+    .unwrap();
+    let context =
+        EnvironmentContext::resolve(&file, dir.path(), dir.path().join("home"), None).unwrap();
+    let next = Application::new(
+        context,
+        Arc::new(NoProcess),
+        Arc::new(NoProcess),
+        Arc::new(FakeHost::default()),
+    );
+    assert!(
+        next.git_worker("change", "commit", group.revision)
+            .unwrap_err()
+            .to_string()
+            .contains("generation")
+    );
+    assert_eq!(
+        text(&dir.path().join("a"), &["symbolic-ref", "--short", "HEAD"]).unwrap(),
+        "main"
+    );
+}
+
+#[test]
+fn disjoint_git_subsets_do_not_lock_unrelated_worktrees() {
+    let (_dir, app) = fixture();
+    let first = app.context.engine().git_leases_for(&["a".into()]).unwrap();
+    assert!(app.context.engine().git_leases_for(&["b".into()]).is_ok());
+    assert!(app.context.engine().git_leases_for(&["a".into()]).is_err());
+    drop(first);
+}
+
+#[test]
+fn lost_response_then_closed_owned_pr_is_reconciled_without_duplicate_creation() {
+    let (_dir, app, host) = dependency_pr_fixture();
+    *host.lose_response.lock().unwrap() = Some("github.com/fixture/b".into());
+    let g = app.group("change").unwrap();
+    assert!(app.git_worker("change", "pr", g.revision).is_err());
+    *host.lose_response.lock().unwrap() = None;
+    *host.pr_state.lock().unwrap() = Some("CLOSED".into());
+    let g = app.group("change").unwrap();
+    app.git_worker("change", "pr", g.revision).unwrap();
+    assert_eq!(
+        created_repos(&host)
+            .iter()
+            .filter(|r| r.ends_with("/b"))
+            .count(),
+        1
+    );
 }

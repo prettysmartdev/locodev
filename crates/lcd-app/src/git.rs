@@ -88,7 +88,17 @@ impl Application {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+    #[cfg(test)]
     pub(crate) fn git_command(&self, action: &str, id: &str, input: &str) -> Result<String> {
+        self.git_command_operation(action, id, input, None)
+    }
+    pub(crate) fn git_command_operation(
+        &self,
+        action: &str,
+        id: &str,
+        input: &str,
+        operation: Option<i64>,
+    ) -> Result<String> {
         ensure!(
             !id.is_empty()
                 && id.len() <= 128
@@ -107,6 +117,7 @@ impl Application {
                 );
                 let e = self.context.engine();
                 let mut g = Group {
+                    generation: self.context.generation().id.clone(),
                     revision: 0,
                     started: false,
                     phase: "draft".into(),
@@ -162,13 +173,17 @@ impl Application {
                 ))
             }
             "save" => {
-                let _leases = self.context.engine().git_leases()?;
                 let old = self.group(id)?;
                 ensure!(
                     !old.started,
                     "group effects already started; resume or prepare a new group"
                 );
                 let mut next: Group = toml::from_str(input)?;
+                ensure!(
+                    old.generation == self.context.generation().id
+                        && next.generation == old.generation,
+                    "group generation changed or legacy identity unknown; prepare a new reviewed group"
+                );
                 ensure!(!next.started, "worker state cannot be edited");
                 ensure!(
                     next.revision == old.revision,
@@ -178,6 +193,13 @@ impl Application {
                     !next.repos.is_empty() && next.repos.len() <= 64,
                     "select 1–64 repositories"
                 );
+                let _leases = self.context.engine().git_leases_for(
+                    &next
+                        .repos
+                        .iter()
+                        .map(|r| r.repo.clone())
+                        .collect::<Vec<_>>(),
+                )?;
                 let mut names = BTreeSet::new();
                 for repo in &mut next.repos {
                     ensure!(names.insert(repo.repo.clone()), "duplicate repo");
@@ -235,9 +257,15 @@ impl Application {
                     group.revision == revision,
                     "group changed; show and review current revision"
                 );
-                let mut worker = self
-                    .process
-                    .launch_git(&self.context, id, action, revision)?;
+                let context = EnvironmentContext::from_snapshot(
+                    &self.context.engine().profile_path,
+                    self.context.engine().root.clone(),
+                    self.context.engine().home.clone(),
+                    self.context.engine().variant.clone(),
+                    self.context.source().into(),
+                )?
+                .with_operation(operation);
+                let mut worker = self.process.launch_git(&context, id, action, revision)?;
                 self.await_git_acceptance(id, action, revision, worker.as_mut())?;
                 Ok(format!(
                     "Git worker accepted {action} for {id}; git show {id} reports durable progress. Reobserve before resume.\n"

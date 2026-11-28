@@ -4,6 +4,7 @@ pub enum Outcome {
     Failure,
     Timeout,
     Unavailable,
+    OwnershipUnknown,
     Malformed,
     Unknown,
     Stale,
@@ -34,14 +35,5 @@ impl Observation {
         } else {
             self.outcome
         }
-    }
-    pub fn display(&self, now: u64) -> String {
-        format!(
-            "{} {:?}: {:?} — {} (retry: lcd probe / lcd doctor)\n",
-            self.subject,
-            self.kind,
-            self.fresh_outcome(now, 30),
-            self.diagnostic
-        )
     }
 }

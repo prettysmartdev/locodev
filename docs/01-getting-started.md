@@ -3,7 +3,7 @@
 Install `lcd` from a checkout of this repository with the pinned Rust toolchain. macOS and Linux are supported.
 
 ```sh
-cargo install --path crates/lcd --locked
+./scripts/cargo install --path crates/lcd --locked
 mkdir -p ~/.locodev
 cp examples/fullstack.toml ~/.locodev/fullstack.toml
 ```

@@ -197,6 +197,16 @@ impl Store {
         request: Option<&str>,
         payload: &str,
     ) -> Result<(i64, Option<Outcome>)> {
+        self.begin_transition(g, command, request, payload, None)
+    }
+    pub fn begin_transition(
+        &mut self,
+        g: &Generation,
+        command: &str,
+        request: Option<&str>,
+        payload: &str,
+        desired: Option<DesiredState>,
+    ) -> Result<(i64, Option<Outcome>)> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -258,8 +268,12 @@ impl Store {
             "DELETE FROM requests WHERE operation NOT IN (SELECT id FROM operations)",
             [],
         )?;
-        if command == "up" || command == "down" {
-            tx.execute("INSERT INTO desired VALUES (?1,?2,?3) ON CONFLICT(environment) DO UPDATE SET generation=excluded.generation,state=excluded.state",params![g.environment,g.id,if command=="up" {"running"}else{"stopped"}])?;
+        if let Some(desired) = desired {
+            let (generation, state) = match desired {
+                DesiredState::Running { generation } => (generation, "running"),
+                DesiredState::Stopped { generation } => (generation, "stopped"),
+            };
+            tx.execute("INSERT INTO desired VALUES (?1,?2,?3) ON CONFLICT(environment) DO UPDATE SET generation=excluded.generation,state=excluded.state",params![g.environment,generation,state])?;
         }
         append(&tx, &g.environment, Some(id), "intent")?;
         tx.commit()?;

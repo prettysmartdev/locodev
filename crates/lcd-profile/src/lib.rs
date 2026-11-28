@@ -36,6 +36,9 @@ pub struct Profile {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repo {
+    /// Named finite artifact builds; selecting one never starts a service.
+    #[serde(default)]
+    pub artifacts: BTreeMap<String, Vec<Command>>,
     #[serde(default)]
     pub urls: BTreeMap<String, String>,
     pub path: PathBuf,
@@ -55,6 +58,8 @@ pub struct Repo {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variant {
+    #[serde(default)]
+    pub requires_build: BTreeMap<String, String>,
     #[serde(default)]
     pub urls: BTreeMap<String, String>,
     /// Finite commands executed in order before every lcd-owned launch.
@@ -187,6 +192,17 @@ impl Profile {
                 repo.path.display()
             );
 
+            for (artifact, steps) in &repo.artifacts {
+                ensure!(
+                    !artifact.is_empty() && !steps.is_empty(),
+                    "{name}: artifact builds need a name and at least one step"
+                );
+                for command in steps {
+                    command
+                        .validate()
+                        .with_context(|| format!("{name}:{artifact}: invalid artifact build"))?;
+                }
+            }
             for command in repo
                 .prerequisites
                 .iter()
@@ -213,6 +229,14 @@ impl Profile {
                         .validate()
                         .with_context(|| format!("{name}:{variant_name}: invalid build command"))?;
                 }
+                for (provider, artifact) in &variant.requires_build {
+                    ensure!(
+                        self.repos
+                            .get(provider)
+                            .is_some_and(|r| r.artifacts.contains_key(artifact)),
+                        "{name}:{variant_name}: unknown artifact requirement {provider}:{artifact}"
+                    );
+                }
                 for dep in &variant.requires_present {
                     ensure!(
                         self.repos.contains_key(dep),
@@ -228,6 +252,7 @@ impl Profile {
                 for (provider, paths) in &variant.watch_inputs {
                     ensure!(
                         variant.requires_present.contains(provider)
+                            || variant.requires_build.contains_key(provider)
                             || variant.dependencies.contains_key(provider),
                         "{name}:{variant_name}: watch_inputs.{provider} requires an explicit presence or runtime dependency"
                     );

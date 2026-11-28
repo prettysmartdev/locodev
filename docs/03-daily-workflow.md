@@ -11,6 +11,7 @@ lcd doctor                     # toolchain prerequisites
 lcd up                         # start background services; wait for readiness
 lcd                            # open TUI, including for an already running env
 lcd status
+lcd cancel 42                  # explicitly cancel accepted operation #42
 lcd logs api --follow           # attach to a repo's output; Ctrl+C detaches
 lcd urls                       # named service URLs
 lcd open web app                # open one in your default browser
@@ -27,7 +28,9 @@ lcd --profile fullstack --variant api_only plan
 
 ## Stop and cancel work
 
-Status and down remain available during prerequisites, builds, readiness and reload. `down` cancels finite commands, terminates owned groups in reverse dependency order, and releases repository ownership before acknowledging success. Graceful termination gets 200 ms, followed by SIGKILL and a bounded reap budget. Cleanup/storage failures return an error. Ctrl+D works while the TUI is busy. Detaching a frontend does not cancel accepted supervisor work; status includes its operation ID. Startup and reload outcomes are committed by the supervisor even when their initiating frontend disappears.
+Status and down remain available during prerequisites, builds, readiness and reload. `down` cancels startup/reload prerequisites, builds and readiness commands, terminates owned groups in reverse dependency order, and releases repository ownership before acknowledging success. Graceful termination gets 200 ms, followed by SIGKILL and a bounded reap budget. Cleanup/storage failures return an error. Ctrl+D works while the TUI is busy. Detaching a frontend does not cancel accepted supervisor work; status includes its operation ID. Startup and reload outcomes are committed by the supervisor even when their initiating frontend disappears.
+
+Pull, test, doctor and probe run in detached workers. Losing the observing CLI/TUI preserves their repository leases and durable outcomes. `lcd cancel OPERATION` cancels finite or Git work and waits for owned command cleanup; inspect its durable outcome before retrying. `down` does not implicitly cancel independent tests or Git actions. Status identifies the latest operation; both interfaces expose cancel.
 
 ## Work with overlapping repositories
 

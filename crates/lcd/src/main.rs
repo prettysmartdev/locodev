@@ -46,6 +46,10 @@ struct Args {
 }
 #[derive(Subcommand, Clone)]
 enum Action {
+    /// Cancel an accepted operation without detaching the frontend
+    Cancel { operation: i64 },
+    #[command(hide = true)]
+    TaskWorker { action: String, operation: i64 },
     /// Coordinated Git: inspect/prepare/show/save/commit/push/pr/links
     Git {
         action: String,
@@ -126,7 +130,7 @@ fn entry() -> Result<()> {
         ensure!(
             matches!(
                 args.command,
-                Some(Action::Supervise | Action::GitWorker { .. })
+                Some(Action::Supervise | Action::GitWorker { .. } | Action::TaskWorker { .. })
             ),
             "snapshot input is only for supervise"
         );
@@ -148,6 +152,15 @@ fn entry() -> Result<()> {
             source,
         )?;
         let context = context.with_operation(args.operation_id);
+        if let Some(Action::TaskWorker { action, operation }) = &args.command {
+            return Application::new(
+                context,
+                Arc::new(adapters::Processes),
+                Arc::new(System),
+                Arc::new(lcd_engine::gh::SystemGitHost),
+            )
+            .task_worker(action, *operation);
+        }
         if let Some(Action::GitWorker {
             group,
             phase,
@@ -160,7 +173,7 @@ fn entry() -> Result<()> {
                 Arc::new(System),
                 Arc::new(lcd_engine::gh::SystemGitHost),
             )
-            .git_worker(&group, &phase, revision);
+            .git_worker_owned(&group, &phase, revision);
         }
         return supervise(context.engine());
     }
@@ -189,13 +202,14 @@ fn entry() -> Result<()> {
                 safe_text(&cli::execute(&app, command, args.request_id.as_deref())?.text)
             );
         }
+        Action::TaskWorker { action, operation } => app.task_worker(&action, operation)?,
         Action::Tui => tui::run(app)?,
         Action::Supervise => supervise(app.context().engine())?,
         Action::GitWorker {
             group,
             phase,
             revision,
-        } => app.git_worker(&group, &phase, revision)?,
+        } => app.git_worker_owned(&group, &phase, revision)?,
         action => {
             let (cursor, print_cursor) = match &action {
                 Action::Logs {
@@ -215,7 +229,7 @@ fn entry() -> Result<()> {
     }
     Ok(())
 }
-fn supervise(engine: &lcd_engine::Engine) -> Result<()> {
+fn supervise(engine: &lcd_app::runtime::Runtime) -> Result<()> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let signal = cancelled.clone();
     ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
@@ -306,6 +320,8 @@ fn request(action: Action) -> Command {
             group,
             input,
         },
+        Action::Cancel { operation } => Command::Cancel { operation },
+        Action::TaskWorker { .. } => unreachable!("internal worker"),
         Action::GitWorker { .. } => unreachable!("internal worker"),
         Action::Preview => Command::Preview,
         Action::Apply { generation } => Command::Apply { generation },
@@ -418,6 +434,7 @@ mod tests {
                 "git" => vec!["show".into(), "group".into(), "".into()],
                 "open" => vec!["api".into(), "web".into()],
                 "apply" => vec!["review-token".into()],
+                "cancel" => vec!["1".into()],
                 "logs" => vec!["api".into()],
                 _ => vec![],
             };
