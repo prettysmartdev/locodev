@@ -112,6 +112,24 @@ pub fn presence_requirements(
     }
     Ok(required)
 }
+/// Repositories whose prerequisites gate startup, including shared build-only providers.
+pub fn prerequisite_repositories(
+    profile: &Profile,
+    variant: &str,
+) -> Result<std::collections::BTreeSet<String>> {
+    let mut repos = std::collections::BTreeSet::new();
+    for step in plan(profile, variant)? {
+        repos.extend(
+            profile.repos[&step.repo].variants[&step.variant]
+                .requires_build
+                .keys()
+                .cloned(),
+        );
+        repos.insert(step.repo);
+    }
+    Ok(repos)
+}
+
 /// Runtime dependents are invalidated in stable dependency-first order.
 pub fn affected(
     profile: &Profile,

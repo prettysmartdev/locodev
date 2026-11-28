@@ -35,6 +35,7 @@ impl Drop for Restore {
     }
 }
 struct Refresh {
+    log_repo: Option<String>,
     app: Application,
     view: View,
     stream: String,
@@ -163,6 +164,7 @@ pub fn run(mut app: Application) -> Result<()> {
             if revision == s.revision {
                 match result {
                     Ok(Refresh {
+                        log_repo,
                         app: next,
                         view,
                         stream,
@@ -171,6 +173,7 @@ pub fn run(mut app: Application) -> Result<()> {
                         history,
                     }) => {
                         app = next;
+                        s.log_repo = log_repo;
                         if s.log_repo.is_none() && s.view.is_none() {
                             s.log_repo = view
                                 .repos
@@ -219,12 +222,17 @@ pub fn run(mut app: Application) -> Result<()> {
                     let next = next.reconnect().unwrap_or(next);
                     let view = next.view()?;
                     let e = next.context().engine();
-                    if let Some(repo) = &repo {
-                        ensure!(
-                            e.profile.repos.contains_key(repo),
-                            "selected log repository removed; choose logs from the palette"
-                        );
-                    }
+                    let repo = if repo
+                        .as_ref()
+                        .is_some_and(|r| !e.profile.repos.contains_key(r))
+                    {
+                        view.repos
+                            .iter()
+                            .find(|r| r.variant.is_some())
+                            .map(|r| r.name.clone())
+                    } else {
+                        repo
+                    };
                     let path = repo.as_ref().map_or_else(|| e.log(), |r| e.repo_log(r));
                     let stream = format!("{}:{}:{repo:?}", view.environment, view.generation);
                     let page = Application::log_page(
@@ -261,6 +269,7 @@ pub fn run(mut app: Application) -> Result<()> {
                         Err(error) => (cursor, format!("History unavailable: {error}\n")),
                     };
                     Ok(Refresh {
+                        log_repo: repo,
                         app: next,
                         view,
                         stream,

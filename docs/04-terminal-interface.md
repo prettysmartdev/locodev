@@ -16,7 +16,7 @@ Git draft loading and saving also run off the input thread. Edits coalesce into 
 
 ## Detach and reconnect
 
-Closing or crashing the CLI/TUI leaves the separate supervisor, services and accepted finite/Git workers running. Reopen lcd from a participating repo to regain status, logs and stop control. Log attachment is read-only; it does not attach service stdin.
+Closing or crashing the CLI/TUI leaves the separate supervisor, services and accepted finite/Git workers running. Reopen lcd from a participating repo to regain status, logs and stop control. If an applied configuration removes the selected log repository, the TUI switches to an available service and refreshes status for the new generation. Log attachment is read-only; it does not attach service stdin.
 
 ---
 
