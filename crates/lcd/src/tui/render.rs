@@ -89,6 +89,25 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 &mut state,
             );
         }
+        Modal::GitEditor {
+            group,
+            text,
+            cursor,
+        } => {
+            frame.render_widget(Clear, area);
+            let line = text[..*cursor].bytes().filter(|b| *b == b'\n').count();
+            let top = line.saturating_sub(area.height.saturating_sub(5) as usize);
+            let mut visible = text.clone();
+            visible.insert(*cursor, '▏');
+            frame.render_widget(
+                Paragraph::new(crate::safe_text(&visible))
+                    .scroll((top as u16, 0))
+                    .block(Block::bordered().title(format!(
+                        "Git {group}: Ctrl+S review · Esc close · draft saved"
+                    ))),
+                area,
+            );
+        }
         Modal::Input {
             action,
             fields,
@@ -96,6 +115,11 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
         } => {
             frame.render_widget(Clear, area);
             let field = match action.as_str() {
+                "git" if fields.is_empty() => {
+                    "action: inspect/prepare/show/edit/save/commit/push/pr/links"
+                }
+                "git" if fields.len() == 1 => "group ID (repo for inspect)",
+                "git" => "input: branch for prepare, revision for effects, empty for show",
                 "open" if fields.is_empty() => "repository",
                 "open" => "URL name",
                 "logs" => "repository (empty = supervisor)",

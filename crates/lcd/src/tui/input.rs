@@ -15,6 +15,56 @@ pub(super) fn handle(
     } else if !matches!(s.modal, Modal::None) {
         let modal = std::mem::take(&mut s.modal);
         match modal {
+            Modal::GitEditor {
+                group,
+                mut text,
+                mut cursor,
+            } => {
+                match key.code {
+                    KeyCode::Esc => return None,
+                    KeyCode::Char('s') if ctrl => {
+                        return Some(Command::Git {
+                            action: "save".into(),
+                            group,
+                            input: text,
+                        });
+                    }
+                    KeyCode::Left => {
+                        if cursor > 0 {
+                            cursor = text[..cursor].char_indices().last().map_or(0, |(i, _)| i);
+                        }
+                    }
+                    KeyCode::Right => {
+                        if cursor < text.len() {
+                            cursor += text[cursor..].chars().next().unwrap().len_utf8();
+                        }
+                    }
+                    KeyCode::Home => cursor = 0,
+                    KeyCode::End => cursor = text.len(),
+                    KeyCode::Enter => {
+                        text.insert(cursor, '\n');
+                        cursor += 1;
+                    }
+                    KeyCode::Backspace if cursor > 0 => {
+                        let prev = text[..cursor].char_indices().last().map_or(0, |(i, _)| i);
+                        text.drain(prev..cursor);
+                        cursor = prev;
+                    }
+                    KeyCode::Char(c) if !ctrl && text.len() < 1024 * 1024 => {
+                        text.insert(cursor, c);
+                        cursor += c.len_utf8();
+                    }
+                    _ => {}
+                }
+                if let Err(error) = app.save_git_draft(&group, &text) {
+                    s.output.append(&format!("draft save failed: {error}\n"));
+                }
+                s.modal = Modal::GitEditor {
+                    group,
+                    text,
+                    cursor,
+                };
+            }
             Modal::Palette(mut index) => {
                 let names = palette_names();
                 match key.code {
@@ -66,7 +116,22 @@ pub(super) fn handle(
                         }
                     } else {
                         fields.push(text);
-                        if name == "open" && fields.len() < 2 {
+                        if name == "git" && fields.len() == 2 && fields[0] == "edit" {
+                            match app.git_draft(&fields[1]) {
+                                Ok(text) => {
+                                    s.modal = Modal::GitEditor {
+                                        group: fields[1].clone(),
+                                        cursor: 0,
+                                        text,
+                                    }
+                                }
+                                Err(error) => s.output.append(&format!("{error}\n")),
+                            }
+                            return None;
+                        }
+                        if (name == "open" && fields.len() < 2)
+                            || (name == "git" && fields.len() < 3)
+                        {
                             s.modal = Modal::Input {
                                 action: name,
                                 fields,
@@ -159,7 +224,7 @@ pub(super) fn handle(
 }
 fn choose(name: &str, s: &mut State) -> Option<Command> {
     match name {
-        "variant" | "open" | "logs" => {
+        "git" | "variant" | "open" | "logs" => {
             s.modal = Modal::Input {
                 action: name.into(),
                 fields: vec![],

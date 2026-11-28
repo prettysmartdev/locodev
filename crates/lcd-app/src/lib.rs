@@ -2,6 +2,8 @@
 mod adapters;
 mod commands;
 mod context;
+mod git;
+pub use git::{GitHost, Group as GitGroup, SystemGitHost};
 mod view;
 pub use adapters::System;
 use anyhow::{Context, Result, ensure};
@@ -19,6 +21,15 @@ pub use view::{Preview, RepoState, RepoView, View};
 type Dispatch = (String, Option<PathBuf>, Option<Preview>, Option<String>);
 
 pub trait ProcessAdapter: Send + Sync {
+    fn launch_git(
+        &self,
+        _context: &EnvironmentContext,
+        _group: &str,
+        _phase: &str,
+        _revision: i64,
+    ) -> Result<()> {
+        anyhow::bail!("Git worker unavailable")
+    }
     fn launch(&self, context: &EnvironmentContext) -> Result<()>;
     fn launch_operation(
         &self,
@@ -65,6 +76,7 @@ pub struct Application {
     context: Arc<EnvironmentContext>,
     process: Arc<dyn ProcessAdapter>,
     browser: Arc<dyn BrowserAdapter>,
+    git_host: Arc<dyn GitHost>,
 }
 impl Application {
     pub fn new(
@@ -76,25 +88,28 @@ impl Application {
             context: Arc::new(context),
             process,
             browser,
+            git_host: Arc::new(SystemGitHost),
         }
+    }
+    pub fn with_git_host(mut self, host: Arc<dyn GitHost>) -> Self {
+        self.git_host = host;
+        self
     }
     pub fn reconnect(&self) -> Result<Self> {
         let e = self.context.engine();
         let mut context = EnvironmentContext::saved(&e.home, &e.key)?;
         context.desired_variant = self.context.desired_variant.clone();
-        Ok(Self::new(
-            context,
-            self.process.clone(),
-            self.browser.clone(),
-        ))
+        Ok(
+            Self::new(context, self.process.clone(), self.browser.clone())
+                .with_git_host(self.git_host.clone()),
+        )
     }
     pub fn reconnect_environment(&self, key: &str) -> Result<Self> {
         let context = EnvironmentContext::saved(&self.context.engine().home, key)?;
-        Ok(Self::new(
-            context,
-            self.process.clone(),
-            self.browser.clone(),
-        ))
+        Ok(
+            Self::new(context, self.process.clone(), self.browser.clone())
+                .with_git_host(self.git_host.clone()),
+        )
     }
     pub fn context(&self) -> &EnvironmentContext {
         &self.context
@@ -155,7 +170,8 @@ impl Application {
         let engine = self.context.engine();
         let durable = matches!(
             command,
-            Command::Apply { .. }
+            Command::Git { .. }
+                | Command::Apply { .. }
                 | Command::Up
                 | Command::Down
                 | Command::Doctor
@@ -294,6 +310,11 @@ impl Application {
     ) -> Result<Dispatch> {
         let e = self.context.engine();
         let text = match command {
+            Command::Git {
+                action,
+                group,
+                input,
+            } => self.git_command(action, group, input)?,
             Command::Preview | Command::Apply { .. } => {
                 let desired = self.context.proposed()?;
                 desired.engine().check_paths()?;

@@ -1,7 +1,7 @@
 # Work Item: Feature
 
 Title: Coordinated Git changes, group push and linked draft PRs
-Status: in progress — payload-aware retry prerequisite complete; Git workflow checkpoints remain planned
+Status: complete — coordinated Git workflow and bounded recovery implemented
 Depends on: 0001, 0004, 0007
 
 ## Summary
@@ -18,6 +18,24 @@ As a developer changing interconnected repos, I want one shared branch name with
 - Propose one shared branch name for repositories with changes, editable per repo. Validate with git check-ref-format before mutation.
 - PRs are drafts by default and link sibling PRs. Title and body authoring are available inline in both terminal interfaces.
 - The bootstrap deferral is historical; this is now a remaining implementation item with complete prerequisites. Do not add placeholder commands.
+
+## Completion evidence
+
+The shared `git ACTION GROUP INPUT` contract now implements inspect, prepare, durable inline edit/save, show, reviewed commit, resumable push, draft PR creation and independent sibling-link updates. [Executable usage and recovery](../coordinated-git.md) documents script inputs, CLI multiline prompts, the TUI document editor, explicit revision submission and supported restrictions.
+
+- Schema 4 stores revision-checked groups and incomplete editor drafts outside ordinary journal pruning (128 groups/environment, 1 MiB/document). Schema-2/3 migration regressions preserve prior operations and unknown-payload semantics.
+- Exact bounded Git capture and whole-file preflight retain canonical paths, source branches, HEAD, index/worktree fingerprints, selected trees and destinations. Temporary-index planning does not alter staging. Native `commit --only` preserves unrelated staging; literals include leading hyphens and newlines. Partially staged selections and unstaged new files require explicit manual preparation.
+- Common Git-directory locks extend existing worktree/operation exclusion. Detached workers retain immutable context and persist acceptance before acknowledgement, phases, per-repo outcomes and errors. Git children inherit mutation locks so frontend/worker loss cannot grant concurrent mutation while an owned child still runs. Unsafe operations retain explicit down/run/up policy.
+- Commit trailers plus exact parent/tree/branch/message checks reconcile missing commit responses. Push retries inspect remote refs and skip confirmed successes; upstream configuration follows confirmed pushes. PR retries discover repository/head/base identity before creation. Fakeable gh calls use argument arrays and private body files, default to drafts and reread current bodies for owned-section link replacement.
+- CLI and TUI use the same catalogue, typed command and payload fingerprint. TUI text survives detach even while TOML is incomplete; CLI authoring saves completed lines. Group progress is rendered in shared operation output. No profile schema extensions or automatic stash/reset/rebase/force-push were introduced.
+
+Verification on Linux: `make check` passes all 73 tests, `cargo build --workspace --locked` passes, and `git diff --check` passes. Git tests cover two local bare origins with one rejected push, retained staging/untracked files, changed reviews, partial staging, lost commit/push/PR responses, fake-gh title/body fidelity and retryable sibling links, linked-worktree exclusion, migration/capacity/CAS, bounded exact captures and command parity. `scripts/git-smoke.py` checks detached real-binary execution and multiline TUI draft detach/reconnect/submit; `scripts/terminal-smoke.py` checks the existing terminal lifecycle. Tests never contact real Git/PR services.
+
+Explicit limitations: selection is whole-file; unresolved histories, hooks that alter reviewed trees and unsupported origins require manual reconciliation. Effects freeze group drafts; changed selections use a new group. Git/gh calls have finite budgets and fail closed on capture overflow. There is no automatic group eviction at capacity. PR body updates have gh's ordinary concurrent-edit semantics rather than a remote atomic compare-and-swap. These restrictions are documented in the executable workflow, not hidden recovery actions.
+
+## Historical baseline and implementation plan
+
+The sections below preserve the original baseline and checkpoints; the completion evidence above supersedes their planned-status wording.
 
 ## Current baseline (reviewed at f27df6a)
 

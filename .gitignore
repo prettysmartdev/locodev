@@ -27,3 +27,5 @@ rustc-ice-*.txt
 .awman/data/
 .awman/logs/
 .awman/worktrees/
+
+__pycache__/

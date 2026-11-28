@@ -649,6 +649,7 @@ dependencies = [
  "libc",
  "ratatui",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -661,8 +662,10 @@ dependencies = [
  "lcd-profile",
  "lcd-store",
  "libc",
+ "serde",
  "sha2",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

@@ -7,6 +7,9 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 sha2 = "0.10"
+serde.workspace = true
+toml.workspace = true
+tempfile = "3"
 lcd-profile = { path = "../lcd-profile" }
 lcd-plan = { path = "../lcd-plan" }
 lcd-engine = { path = "../lcd-engine" }

@@ -30,6 +30,7 @@ use watch::Watcher;
 
 mod control;
 pub mod generation;
+pub mod git;
 mod leases;
 mod ownership;
 use ownership::{exited, signal_owned};

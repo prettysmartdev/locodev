@@ -9,6 +9,83 @@ use std::{
 };
 pub struct System;
 impl ProcessAdapter for System {
+    fn launch_git(
+        &self,
+        context: &EnvironmentContext,
+        group: &str,
+        phase: &str,
+        revision: i64,
+    ) -> Result<()> {
+        let e = context.engine();
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .arg("--home")
+            .arg(&e.home)
+            .arg("--profile")
+            .arg(&context.generation().profile)
+            .arg("--variant")
+            .arg(&e.variant)
+            .arg("--snapshot-root")
+            .arg(&e.root)
+            .args(["git-worker", group, phase, &revision.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null());
+        let diagnostic = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(e.home.join("data/git-worker.log"))?;
+        command.stderr(diagnostic);
+        use std::os::unix::process::CommandExt;
+        unsafe {
+            command.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = command.spawn()?;
+        let handoff = child
+            .stdin
+            .take()
+            .context("worker input missing")?
+            .write_all(context.source().as_bytes());
+        if let Err(error) = handoff {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error.into());
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let accepted = (|| -> Result<()> {
+            loop {
+                if let Some((saved_revision, document)) =
+                    lcd_store::Store::open(&e.home.join("data/db.sqlite"))?
+                        .git_group(&e.key, group)?
+                {
+                    let state: crate::GitGroup = toml::from_str(&document)?;
+                    if saved_revision > revision && state.phase.starts_with(&format!("{phase} ")) {
+                        return Ok(());
+                    }
+                }
+                if let Some(status) = child.try_wait()? {
+                    bail!(
+                        "Git worker exited before acceptance ({status}); inspect data/git-worker.log and show the group before retry"
+                    );
+                }
+                if Instant::now() >= deadline {
+                    bail!(
+                        "Git worker acceptance uncertain; show the group and inspect data/git-worker.log before retry"
+                    );
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        })();
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+        accepted
+    }
     fn launch(&self, context: &EnvironmentContext) -> Result<()> {
         up(context.engine(), context, None)
     }
