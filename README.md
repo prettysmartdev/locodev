@@ -79,7 +79,7 @@ Only absolute http(s) URLs are accepted. Opening uses `open` on macOS or `xdg-op
 
 ## Terminal interface
 
-Repo tabs show details and live logs; the environment summary stays visible. Left/right or Tab selects a repo. Up/down selects a URL; Ctrl+B opens it. Ctrl+U starts, Ctrl+D stops, Ctrl+P pulls, Ctrl+T tests, Ctrl+O checks prerequisites, Ctrl+S probes, Ctrl+V statically validates and Ctrl+Q detaches. Long operations run outside the render loop.
+Repo tabs show details and live logs; the environment summary stays visible. Left/right or Tab selects a repo. Up/down selects a URL; Ctrl+B opens it. Ctrl+U starts, Ctrl+D stops, Ctrl+P pulls, Ctrl+T tests, Ctrl+O checks prerequisites, Ctrl+S probes, Ctrl+V statically validates, Ctrl+L shows the plan, Ctrl+H lists the shared command catalogue and Ctrl+Q detaches. Long operations run outside the render loop.
 
 Closing or crashing the CLI/TUI leaves the separate supervisor and services running. Reopen lcd from a participating repo to regain status, logs and stop control. Log attachment is read-only; it does not attach service stdin.
 
@@ -88,6 +88,14 @@ Closing or crashing the CLI/TUI leaves the separate supervisor and services runn
 `reload = "native"` lets Next.js, Tilt and other services own their rebuild/reload loop; lcd runs declared initial build steps only when it launches the service. `reload = "none"` leaves processes alone. To let lcd restart services, use `reload = "restart"` and an explicit `watch = ["src", "config.toml"]` list on the repo variant. This initial implementation polls those file contents every 500ms and rebuilds/restarts the entire selected graph when they change. Each restarted repo reruns its build commands before launching; a failed build never launches that repo with stale outputs. Avoid watching generated outputs or large directories.
 
 Data lives under `~/.locodev/data/`: SQLite operation history, supervisor sockets/locks, supervisor diagnostics and per-repo log files. `lcd logs` without a repo reads supervisor diagnostics. Live status comes from the supervisor, not historical SQLite events. Failed startup rolls back processes it launched; an unexpected service exit stops the rest of the environment. Correct the reported cause, then retry up.
+
+CLI and TUI dispatch through the same typed application service. A resolved session keeps its canonical profile/workspace identity, variant and configuration snapshot; startup passes that snapshot to the detached supervisor. Browsers open only on an explicit `open`/Ctrl+B request. A failed launcher leaves the URL and manual-opening instructions.
+
+The versioned SQLite store migrates bootstrap history transactionally. Effectful commands save intent before execution and a terminal outcome afterwards. `status` also shows the latest journal outcome, explicitly separate from live supervisor evidence. An intent without a confirmed result is **uncertain**; this includes interrupted clients and lost acknowledgements. Do not treat an old running event or a desired running state as permission to signal or adopt a process.
+
+Per environment, new writes retain at most 1,024 events, observations and operation records (migration itself preserves all legacy history). Uncertain operations are never silently evicted: reaching the operation capacity blocks new effects until reconciliation. Generation metadata is retained while referenced by an operation or desired state. Journals contain configuration fingerprints and structured outcomes, not command output, argv or environment values. The application snapshot/replay API returns a consistent cursor, bounded ordered pages and an explicit resync snapshot for expired cursors; the TUI reports resynchronization on reconnect.
+
+Busy, full, corrupt or incompatible stores produce actionable errors and are never silently replaced. New effects require a durable intent. `down` still contacts the live supervisor to clean up its owned processes when persistence fails, but reports the storage failure rather than acknowledging a durable success. Keep the database and restore access/free space or a known-good backup; automatic orphan reconciliation remains part of work item 0004.
 
 ## Current limits and next work
 
