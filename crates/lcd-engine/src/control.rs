@@ -47,6 +47,10 @@ impl Engine {
                                 continue;
                             }
                             "ready" => state.clone(),
+                            "view" => toml::to_string(&self.live_view(
+                                state.clone(),
+                                capture_error.lock().unwrap().clone().unwrap_or_default(),
+                            ))?,
                             "status" => {
                                 let mut text = format!(
                                     "Environment {} generation {} variant {} operation {:?}: {state}\n",

@@ -2,6 +2,7 @@
 mod adapters;
 mod commands;
 mod context;
+mod view;
 pub use adapters::System;
 use anyhow::{Context, Result, ensure};
 pub use commands::{CATALOGUE, Command, CommandInfo};
@@ -13,6 +14,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+pub use view::{Preview, RepoState, RepoView, View};
+
+type Dispatch = (String, Option<PathBuf>, Option<Preview>, Option<String>);
 
 pub trait ProcessAdapter: Send + Sync {
     fn launch(&self, context: &EnvironmentContext) -> Result<()>;
@@ -35,6 +39,9 @@ pub enum Progress {
 }
 #[derive(Debug)]
 pub struct Response {
+    /// Destination identity after an applied workspace/root change.
+    pub environment: Option<String>,
+    pub preview: Option<Preview>,
     pub request_id: String,
     pub operation: Option<i64>,
     pub text: String,
@@ -75,6 +82,14 @@ impl Application {
         let e = self.context.engine();
         let mut context = EnvironmentContext::saved(&e.home, &e.key)?;
         context.desired_variant = self.context.desired_variant.clone();
+        Ok(Self::new(
+            context,
+            self.process.clone(),
+            self.browser.clone(),
+        ))
+    }
+    pub fn reconnect_environment(&self, key: &str) -> Result<Self> {
+        let context = EnvironmentContext::saved(&self.context.engine().home, key)?;
         Ok(Self::new(
             context,
             self.process.clone(),
@@ -169,6 +184,8 @@ impl Application {
                                 "Operation #{id}: {outcome:?} (existing outcome; effects not repeated)\n"
                             ),
                             log: None,
+                            preview: None,
+                            environment: None,
                         })
                     } else {
                         Err(ApplicationError {
@@ -243,7 +260,9 @@ impl Application {
             });
         }
         result
-            .map(|(text, log)| Response {
+            .map(|(text, log, preview, environment)| Response {
+                environment,
+                preview,
                 request_id: request_id.clone(),
                 operation,
                 text,
@@ -261,21 +280,15 @@ impl Application {
         command: &Command,
         operation: Option<i64>,
         progress: impl FnMut(String),
-    ) -> Result<(String, Option<PathBuf>)> {
+    ) -> Result<Dispatch> {
         let e = self.context.engine();
         let text = match command {
             Command::Preview | Command::Apply { .. } => {
                 let desired = self.context.proposed()?;
                 desired.engine().check_paths()?;
                 let id = desired.generation().id.clone();
-                let token = format!("{}:{id}", e.generation());
-                let preview = format!(
-                    "Stop generation {} in reverse dependency order; release leases; start generation {} variant {} in dependency order. External effects are not rolled back. Apply with: lcd apply {}\n",
-                    e.generation(),
-                    id,
-                    desired.engine().variant,
-                    token
-                );
+                let preview = self.preview_for(&desired);
+                let token = preview.token.clone();
                 if let Command::Apply { generation } = command {
                     ensure!(
                         *generation == token,
@@ -283,9 +296,15 @@ impl Application {
                     );
                     self.execute(Command::Down, ignore_progress as fn(Progress))?;
                     let next = Self::new(desired, self.process.clone(), self.browser.clone());
-                    next.execute(Command::Up, ignore_progress as fn(Progress)).with_context(|| format!("generation {id} failed after stopping {}; previous private snapshot retained; inspect logs and preview before retry", e.generation()))?.text
+                    let response=next.execute(Command::Up, ignore_progress as fn(Progress)).with_context(|| format!("generation {id} failed after stopping {}; previous private snapshot retained; inspect logs and preview before retry", e.generation()))?;
+                    return Ok((
+                        response.text,
+                        None,
+                        None,
+                        Some(next.context.engine().key.clone()),
+                    ));
                 } else {
-                    preview
+                    return Ok((preview.text.clone(), None, Some(preview), None));
                 }
             }
 
@@ -299,27 +318,13 @@ impl Application {
             }
             Command::Down => e.down()?,
             Command::Status => {
-                let mut text = e.status();
-                if e.drift() {
-                    text += "Desired profile differs or is unavailable; showing frozen running generation. Preview before applying changes.\n";
-                }
-                match self.observations() {
-                    Ok(observations) => {
-                        for mut observation in observations {
-                            if observation.generation != e.generation() {
-                                observation.outcome = lcd_engine::observations::Outcome::Stale;
-                            }
-                            text += &observation.display(lcd_engine::observations::now());
-                        }
-                    }
-                    Err(error) => text += &format!("Evidence unavailable: {error}\n"),
-                }
+                let mut text = self.view()?.text();
                 match self.snapshot() {
                     Ok(snapshot) => {
-                        if let Some(operation) = snapshot.operations.first() {
+                        if let Some(op) = snapshot.operations.first() {
                             text += &format!(
                                 "Last operation #{} {}: {:?} (history, not live evidence)\n",
-                                operation.id, operation.command, operation.outcome
+                                op.id, op.command, op.outcome
                             );
                         }
                     }
@@ -383,10 +388,10 @@ impl Application {
                 } else {
                     e.log()
                 };
-                return Ok((String::new(), Some(path)));
+                return Ok((String::new(), Some(path), None, None));
             }
         };
-        Ok((text, None))
+        Ok((text, None, None, None))
     }
 }
 

@@ -1,7 +1,7 @@
 # Work Item: Feature
 
 Title: Coordinated Git changes, group push and linked draft PRs
-Status: planned — explicitly deferred by the maintainer during bootstrap
+Status: planned — prerequisites complete; bootstrap deferral retained as history
 Depends on: 0001, 0004, 0007
 
 ## Summary
@@ -17,11 +17,28 @@ As a developer changing interconnected repos, I want one shared branch name with
 - Each repo uses its own origin and upstream/base branch; do not assume a common remote URL or default branch name.
 - Propose one shared branch name for repositories with changes, editable per repo. Validate with git check-ref-format before mutation.
 - PRs are drafts by default and link sibling PRs. Title and body authoring are available inline in both terminal interfaces.
-- Implement this in the next pass, not as placeholder commands in the bootstrap.
+- The bootstrap deferral is historical; this is now a remaining implementation item with complete prerequisites. Do not add placeholder commands.
+
+## Current baseline (reviewed at f27df6a)
+
+`crates/lcd-engine/src/observations.rs` already supplies bounded local Git evidence; it is diagnostic text, not a complete reviewed mutation plan. `Command::Pull` runs configured arbitrary commands via `Engine::action`. Preserve that behavior while routing managed Git through the same compatibility policy. No branch/commit/push/PR command, gh adapter, durable change group or draft editor exists.
+
+0004 provides canonical working-file leases, crash fences and retained request deduplication in SQLite schema 2. Unsafe mutations require explicit shutdown; there is no live watcher pause/resume API. Separate Git worktrees have independent leases, so shared-ref/common-Git-directory exclusion must be added for coordinated Git mutations. Existing leases are internal engine mechanisms; expose a narrow shared interface rather than duplicating locks in application or frontend code.
+
+`Store::begin_request` currently compares command name and configuration generation, not full command arguments. Git retries must bind their reviewed refs, selections and group/step identity as well. Extend this shared contract with migration/compatibility tests; do not assume a retained request ID already validates its payload. Supervisor-owned lifecycle completion does not provide a durable worker for Git effects: define the owner and reconnection behavior for accepted Git operations.
+
+## Implementation checkpoints
+
+1. Define the shared inspect/prepare/group command inputs/results and CLI grammar with concrete interactive/script examples before mutation. Reuse observations but perform fresh preflight of HEAD, index, worktree, upstream and remote state. Add a durable group/draft/per-repo-step store through `lcd-store` migrations. Protect unfinished drafts and uncertain effects from ordinary history pruning, with an explicit bounded retention policy.
+2. Add reviewed branch/staging/commit operations. Acquire worktree and shared Git metadata leases in deterministic order and revalidate the reviewed refs/index/selected content. Preserve unrelated staging and untracked files; specify whole-file versus partial-stage behavior and reject unsupported ambiguous selection before mutation. Use argument arrays and `--` or NUL-delimited pathspec input for filenames, including leading hyphens and newlines. Persist identity before effects and reconcile a commit that succeeded before its response was saved.
+3. Implement group pushes with explicit refspecs, durable per-repo outcomes and a worker/resume contract independent of terminal sessions. Observe uncertain remote results before retrying, preserving confirmed successes. Keep unsafe operations behind the existing explicit stop/run/restart policy; active watchers must never see half-applied changes. Extend shared payload-aware retry identity before Git mutations depend on it.
+4. Add fakeable gh discovery/create/update adapters and CLI/TUI inline commit/PR editors. Require gh/auth for PR operations only, not local preparation/commit or Git-only push. Discover existing PRs by repository and head/base identity before creation. Re-read bodies before updating the owned sibling-link section, preserving unrelated edits. Make link updates independently retryable. 0008 now supplies the palette and typed presentation boundary; register Git actions there and extend `Command::from_arguments` and parity tests alongside the new group view/editors.
+
+This item can start now; 0008 is also complete. Optional profile defaults are not required for the initial workflow: explicit remote/base inputs and discovery can supply them. Any added fields must update strict validation, examples and `skills/locodev/SKILL.md` together. Keep automatic stash/reset/rebase/force-push out of the default flow; manual repair followed by reobserve/retry is a valid recovery path.
 
 ## Implementation Details
 
-1. **Inspect and plan.** Use machine-readable Git output (porcelain v2 with NUL delimiters where supported). Observe staged, unstaged and untracked files, current branch/detached HEAD, upstream, ahead/behind, merge/rebase/conflict state, origin, and existing PR. Show the selected group and proposed actions. Preflight every repository and gh authentication before effects. Separate fetch from changes to worktrees.
+1. **Inspect and plan.** Use machine-readable Git output (porcelain v2 with NUL delimiters where supported). Observe staged, unstaged and untracked files, current branch/detached HEAD, upstream, ahead/behind, merge/rebase/conflict state, origin, and existing PR. Show the selected group and proposed actions. Preflight every repository before effects; preflight gh availability/authentication for PR operations. Separate fetch from changes to worktrees.
 2. **Prepare changes.** Propose branches only for repos requiring commits; let the developer include clean repos with existing commits. Review file selection/staging and message drafts per repo. Preserve user staging and untracked files. Persist unfinished drafts and the user's explicit selections. Do not automatically commit arbitrary files. Offer explicit stash, commit, discard, or stop choices where appropriate; destructive choices must show exact affected paths and require confirmation.
 3. **Reconcile.** A dirty tree, detached HEAD, missing origin/upstream, conflicting branch name, ongoing merge or rejected push is an actionable state. Offer deliberate fetch, merge/rebase, continue/abort or manual-edit/retry paths. Never auto-reset, silently stash, rebase or force-push. A force-with-lease recovery, if added, must show the expected remote commit and require explicit consent. Recheck the observed HEAD/index/worktree before applying a reviewed plan.
 4. **Push group.** Commit locally before network mutations. Push each selected branch to its own origin with explicit refspec and upstream handling. Persist each success immediately. The group is not a cross-server transaction: if repo B rejects after A succeeds, retain A's success, explain B's failure and retry only unfinished steps. Do not undo a successful push to simulate atomicity.
@@ -46,6 +63,9 @@ An explicit per-repo Git section may define remote (default origin), base branch
 - Inline per-repo PR titles/bodies create draft PRs by default; sibling links preserve authored content and partial link updates are retryable.
 - Restart at any journal boundary reconciles Git/gh state before retrying, including a PR created before its response was recorded.
 - Both terminal interfaces use the same operation contract and preserve unfinished drafts on detach.
+- Shared Git metadata mutations cannot race through separate worktrees; changed review inputs or reuse of a request ID with different inputs fails before effects.
+- Unrelated staging and untracked files survive; partially staged or unusual filenames are handled deliberately or rejected before mutation. Local Git workflows remain usable without gh.
+- Drafts and uncertain remote outcomes survive retention and frontend loss without duplicate commits, pushes or PRs.
 
 ## Edge Case Considerations
 

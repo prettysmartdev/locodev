@@ -1,6 +1,6 @@
 # locodev work items
 
-Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Items 0001, 0007, 0004 and 0002 are complete; the remaining items are planned. Completion evidence is recorded in each item.
+Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Items 0001, 0007, 0004, 0002 and 0008 are complete; 0003 is the remaining planned item with complete prerequisites. Completion evidence is recorded in each item.
 
 Local files are awman's task source. Copy [0000-template.md](0000-template.md) for new tasks. IDs are stable; implementation order follows dependencies, not numeric order. Complete each checkpoint with focused verification before proceeding. Run `make check` for code changes and proportionate checks for documentation-only work.
 
@@ -12,10 +12,31 @@ Local files are awman's task source. Copy [0000-template.md](0000-template.md) f
 | 2 | [0007 — Logs and state observations (complete)](0007-bounded-logs.md) | 0001 | Log retention/rotation/backpressure/replay, typed probes, freshness and health/Git/toolchain evidence |
 | 3 | [0004 — Lifecycle, ownership and recovery (complete)](0004-responsive-lifecycle.md) | 0001, 0007 | Cancellation, repository leases, operation compatibility, profile generations and verified crash recovery |
 | 4 | [0002 — Builds and dependency-aware reload (complete)](0002-reload-observability.md) | 0001, 0004, 0007 | Build/presence/runtime requirements, bounded change detection, source watches, debounce and affected-dependent rebuild/restart |
-| 5 | [0008 — Complete terminal experience](0008-terminal-experience.md) | 0001, 0002, 0004, 0007 | CLI/TUI parity, role/build progress, scrolling/search, command palette and generation/recovery controls |
+| 5 | [0008 — Complete terminal experience (complete)](0008-terminal-experience.md) | 0001, 0002, 0004, 0007 | CLI/TUI parity, role/build progress, scrolling/search, command palette and generation/recovery controls |
 | 6 | [0003 — Coordinated Git](0003-coordinated-git.md) | 0001, 0004, 0007 | Shared/per-repo branches, commit/PR editors, recoverable group pushes and linked draft PRs |
 
 This is a valid default sequence. Git does not need to wait for all terminal polish; its inline editors are part of 0003. Each item owns a coherent subsystem, with checkpoints so it can be implemented in reviewable changes. Combining these further would couple application/storage, process safety, filesystem scheduling, rendering and remote Git effects into overly broad tasks.
+
+## Pre-0008 review — 2026-11-28
+
+Baseline: fetched `origin/main` at `f27df6aa538eea6db8256ca2f9c268507e46f004`, including merged [0004 / PR #3](https://github.com/prettysmartdev/locodev/pull/3) and [0002 / PR #4](https://github.com/prettysmartdev/locodev/pull/4). The earlier review of the stale `abc6f73` checkout is superseded. Before the next implementation, fetch and compare the working revision with current main; do not infer remaining work from an old checkout alone.
+
+| Item | Rechecked implementation and evidence | Result |
+| --- | --- | --- |
+| 0001 | `lcd-app` direct command dispatch and immutable context; `lcd-store` migrations, transactions/replay; application and journal regression tests | Complete; schema 2 is a subsequent 0004 addition |
+| 0007 | `lcd-engine/logs`, `observations`, store evidence; rotation/gap/sanitization/freshness tests | Complete; rendering refinements remain in 0008 |
+| 0004 | Independent `control` worker, cancellable captures, `leases`, `generation`, conditional down and readiness handshake; lifecycle tests and lifecycle smoke | Complete; conservative manual recovery, not automatic adoption |
+| 0002 | `watch` bounded metadata scanner/debounce, pure `affected`/`phases`, selected-process reload and build tests | Complete; retry is a subsequent watched edit, not a separate retry command |
+| 0008 | Existing direct TUI dispatch, busy down, preview/apply and cursor logs; missing scrolling/search, palette, interactive variant selection and structured live rendering | Ready to start; default next item |
+| 0003 | Local Git diagnostics and custom pull exist; managed Git/group drafts/push/PR workflows do not | Ready to start independently of 0008 |
+
+Each remaining item now names concrete implementation checkpoints, shared API extensions and regression coverage. 0008 owns the typed presentation boundary needed to render existing policy; it must preserve down-as-cancellation and manual recovery. 0003 owns shared-Git-directory exclusion, payload-aware retry identity, durable Git execution/drafts and inline editors. It must preserve the existing explicit shutdown requirement for unsafe mutations; there is no watcher pause API to assume.
+
+Completed items retain their original contracts and completion evidence. Their old deficiency paragraphs are labelled historical; they are not requests to reimplement shipped behavior. Artifact-only provider builds are not a shipped schema capability or an added acceptance criterion in this review; the implemented build contract is ordered builds on selected service variants, separate from presence checks and explicit source watches.
+
+Verification for this review: source/test/document cross-checks, local link/reference/dependency checks and `git diff --check`. A local `make check` attempt could not start because `cargo` is unavailable. Separately verified [PR #4 CI run 46154221796](https://github.com/prettysmartdev/locodev/actions/runs/46154221796): `make check` succeeded on both Ubuntu and macOS for PR head `377d633`; this is upstream evidence, not a new local run or proof of every recovery case.
+
+0008 has since completed the typed presentation boundary, palette/variant controls, bounded searchable panes and terminal verification described in its completion evidence. 0003 is now the next implementation item. The table above records the review baseline, not a request to repeat completed work.
 
 ## Deficiency coverage
 
@@ -32,9 +53,9 @@ This is a valid default sequence. Git does not need to wait for all terminal pol
 | Bounded logs, backpressure and cursor/rotation contracts | 0007 complete |
 | Typed state probes and freshness | 0007 complete |
 | Read-only log attachment instead of stdin/PTY | Intentional contract, preserved by 0007; no implicit PTY feature request |
-| Scrolling, command discovery, per-repo roles/build progress and complete frontend parity | 0008 |
+| Scrolling, command discovery, per-repo roles/build progress and complete frontend parity | 0008 complete |
 | Reconnection during pending work and recovered stream/generation state | 0001 journal, 0004 ownership, 0007 streams, 0008 UI |
-| Coordinated Git operations | 0003 |
+| Coordinated Git operations, shared Git metadata exclusion and payload-aware retry identity | 0003 |
 | Keeping static validation and profile-authoring skill aligned with schema | 0001 shared validator contract, 0002 dependency/build rules, 0004 profile generations; each schema change updates skills/locodev and examples |
 
 ## Consolidation record

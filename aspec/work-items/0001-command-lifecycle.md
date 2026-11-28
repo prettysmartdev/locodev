@@ -1,7 +1,7 @@
 # Work Item: Task
 
 Title: Shared application contracts and durable state
-Status: completed
+Status: complete
 Depends on: none
 
 ## Summary
@@ -19,7 +19,7 @@ Complete these checkpoints in order within the item; keep each change reviewable
 
 ### Shared application commands and frontend parity
 
-TUI actions currently invoke CLI subprocesses; supervisor launch and browser-opening policy reside in main.rs. Extract one typed application boundary before adding more orchestration rules.
+Before 0001, TUI actions invoked CLI subprocesses and supervisor/browser policy lived in main.rs. The shared application boundary below is implemented; see completion evidence.
 
 Create an immutable EnvironmentContext carrying canonical profile identity, workspace root, selected profile variant and generation. Resolve context once at entry. Define typed commands, results, errors and progress events with stable operation IDs. Keep planning pure.
 
@@ -29,7 +29,7 @@ Split responsibilities into small modules; introduce crates only where a depende
 
 ### Durable operation state and storage boundaries
 
-SQLite currently stores append-only history in the engine. It lacks schema migrations, durable operation state and a reconciled environment model.
+Before 0001, SQLite stored append-only engine history without migrations or durable operation state. The storage boundary below is implemented; 0004 subsequently extended it to schema 2.
 
 Define typed persisted environment generations, operation records, observations, event sequence numbers and terminal outcomes. Put storage schema and migrations behind a small lower-layer store interface; engine/application policy consumes it without embedding SQL in frontends.
 
@@ -72,4 +72,4 @@ Schema version 1 preserves bootstrap history in a transaction and separates desi
 
 Verification on Linux: `make check`, `cargo build --workspace --locked`, and `python3 scripts/smoke.py`. Added frontend request/catalogue parity, fake browser/process, immutable snapshot, migration/restart boundary, rollback, replay gap/pagination, busy/corrupt/disk-full and storage-failed shutdown coverage. The smoke test covers background startup, sibling reconnection, logs/URLs, two terminal sizes, detach/abrupt TUI exit, down and failed startup. macOS remains covered by the repository CI matrix, not locally exercised.
 
-Automatic orphan reconciliation, cancellation/leases, editable running generations and persisted recovery configuration remain owned by 0004; typed health/Git evidence and log-stream retention remain owned by 0007. Journal generation records deliberately retain fingerprints rather than argv/environment secrets. These are the existing subsequent-item boundaries, not claims of recovery or liveness from historical data.
+The subsequent 0004 completed cancellation/leases, generation changes and conservative manual orphan recovery; 0007 completed typed evidence and bounded log streams. Automatic orphan adoption remains unsupported. Journal generation records deliberately retain fingerprints rather than argv/environment secrets. These are the existing subsequent-item boundaries, not claims of recovery or liveness from historical data.

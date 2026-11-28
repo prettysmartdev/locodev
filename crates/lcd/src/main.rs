@@ -1,9 +1,10 @@
 #[cfg(not(unix))]
 compile_error!("lcd currently supports macOS and Linux");
+mod cli;
 mod tui;
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand};
-use lcd_app::{Application, Command, EnvironmentContext, Progress, System};
+use lcd_app::{Application, Command, EnvironmentContext, System};
 use lcd_profile::Profile;
 use std::{
     fs,
@@ -154,16 +155,7 @@ fn entry() -> Result<()> {
                 _ => (None, false),
             };
             let follow = matches!(action, Action::Logs { follow: true, .. });
-            let report = |event| {
-                if let Progress::Message { text, .. } = event {
-                    progress(text);
-                }
-            };
-            let response = if let Some(id) = &args.request_id {
-                app.execute_request(id, request(action), report)
-            } else {
-                app.execute(request(action), report)
-            }?;
+            let response = cli::execute(&app, request(action), args.request_id.as_deref())?;
             print!("{}", response.text);
             if let Some(path) = response.log {
                 logs(&path, follow, cursor.as_deref(), print_cursor)?;
@@ -182,13 +174,6 @@ fn supervise(engine: &lcd_engine::Engine) -> Result<()> {
         log.append(lcd_engine::logs::safe(&format!("Supervisor failed: {error:#}\n")).as_bytes())?;
     }
     result
-}
-fn progress(message: String) {
-    if io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
-        println!("\x1b[36m{message}\x1b[0m");
-    } else {
-        println!("{message}");
-    }
 }
 fn select_profile(args: &Args, home: &Path, cwd: &Path) -> Result<PathBuf> {
     if let Some(name) = &args.profile {
@@ -368,6 +353,19 @@ mod tests {
         }
         let cli = Args::command();
         for command in lcd_app::CATALOGUE {
+            let args: Vec<String> = match command.name {
+                "open" => vec!["api".into(), "web".into()],
+                "apply" => vec!["review-token".into()],
+                "logs" => vec!["api".into()],
+                _ => vec![],
+            };
+            let mut argv = vec!["lcd".to_string(), command.name.into()];
+            argv.extend(args.clone());
+            assert_eq!(
+                request(Args::try_parse_from(argv).unwrap().command.unwrap()),
+                Command::from_arguments(command.name, &args).unwrap()
+            );
+            assert!(tui::palette_names().contains(&command.name));
             assert!(
                 cli.find_subcommand(command.name).is_some(),
                 "missing {}",
