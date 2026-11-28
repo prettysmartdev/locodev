@@ -192,9 +192,9 @@ watch=["input"]
     engine.profile = Profile::parse(&source).unwrap();
     let client = Engine::new(
         Profile::parse(&source).unwrap(),
-        temp.path().into(),
-        temp.path().join("home"),
-        &path,
+        engine.root.clone(),
+        engine.home.clone(),
+        &engine.profile_path,
         "dev".into(),
     )
     .unwrap();
