@@ -337,6 +337,7 @@ impl crate::Engine {
     pub fn probe(&self, doctor: bool, mut progress: impl FnMut(String)) -> Result<()> {
         use self::{Execution, Kind, Outcome};
         let mut failed = false;
+        let mut failures = Vec::new();
         for (name, _) in presence_requirements(&self.profile, &self.variant)? {
             let present = self.root.join(&self.profile.repos[&name].path).is_dir();
             let o = self.save_probe(
@@ -412,6 +413,9 @@ impl crate::Engine {
                     self::interpret(self::execute(command, &cwd), structured),
                 )?;
                 failed |= o.outcome != Outcome::Success;
+                if o.outcome != Outcome::Success {
+                    failures.push(o.display(self::now()));
+                }
                 progress(o.display(self::now()));
             }
             if !doctor {
@@ -423,7 +427,8 @@ impl crate::Engine {
         }
         ensure!(
             !failed,
-            "one or more checks failed; inspect typed evidence and retry lcd probe or lcd doctor"
+            "one or more checks failed: {}; inspect typed evidence and retry lcd probe or lcd doctor",
+            failures.join("; ")
         );
         Ok(())
     }
