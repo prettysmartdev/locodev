@@ -1,0 +1,41 @@
+schema = 1
+name = "fullstack"
+default_variant = "dev"
+# Layout: <workspace>/api and <workspace>/web. Run lcd from either repo.
+# root = "/absolute/path/to/workspace"
+
+[variants.dev]
+api = "dev"
+web = "dev"
+
+[variants.api_only]
+api = "mock"
+[repos.api]
+path = "api"
+urls = { api = "http://localhost:3001", admin = "http://localhost:3001/admin" }
+prerequisites = [{ argv = ["node", "--version"] }]
+probe = { argv = ["git", "status", "--short"] }
+pull = { argv = ["git", "pull", "--ff-only"] }
+test = { argv = ["npm", "test"], timeout_secs = 120 }
+
+[repos.api.variants.dev]
+command = { argv = ["npm", "run", "dev"] }
+reload = "native"
+ready = { argv = ["curl", "--fail", "--silent", "http://localhost:3001/health"], timeout_secs = 20 }
+
+[repos.api.variants.mock]
+command = { argv = ["npm", "run", "mock"] }
+reload = "native"
+
+[repos.web]
+path = "web"
+urls = { app = "http://localhost:3000" }
+prerequisites = [{ argv = ["node", "--version"] }]
+probe = { argv = ["git", "status", "--short"] }
+pull = { argv = ["git", "pull", "--ff-only"] }
+test = { argv = ["npm", "test"], timeout_secs = 120 }
+
+[repos.web.variants.dev]
+command = { argv = ["npm", "run", "dev"] }
+reload = "native"
+dependencies = { api = "dev" }

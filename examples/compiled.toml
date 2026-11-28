@@ -1,0 +1,30 @@
+schema = 1
+name = "compiled-api"
+default_variant = "dev"
+# Layout: <workspace>/api and <workspace>/schemas.
+# root = "/absolute/path/to/workspace"
+
+[variants.dev]
+api = "dev"
+
+# A source-only repo: no variant, build or running service is required.
+[repos.schemas]
+path = "schemas"
+
+[repos.api]
+path = "api"
+prerequisites = [{ argv = ["cargo", "--version"] }]
+probe = { argv = ["git", "status", "--short"] }
+pull = { argv = ["git", "pull", "--ff-only"] }
+test = { argv = ["cargo", "test"], timeout_secs = 120 }
+urls = { api = "http://localhost:8080" }
+
+[repos.api.variants.dev]
+requires_present = ["schemas"]
+build = [{ argv = ["cargo", "build", "--bin", "api"], timeout_secs = 120 }]
+command = { argv = ["./target/debug/api"] }
+ready = { argv = ["curl", "--fail", "--silent", "http://localhost:8080/health"], timeout_secs = 20 }
+reload = "restart"
+watch = ["src", "Cargo.toml"]
+# lcd rebuilds api before each managed restart. Do not watch generated target/.
+# Presence alone does not watch schemas/ or execute any commands there.

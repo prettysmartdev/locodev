@@ -1,0 +1,23 @@
+title = "Implement and verify a locodev work item"
+teardown_on_failure = false
+
+[[setup]]
+type = "run_shell"
+command = "cargo --version && git status --short"
+
+[[step]]
+name = "implement"
+prompt = """
+Implement {{work_item_number}}. Read aspec/foundation.md and aspec/architecture/grand-architecture.md. Follow the work item's acceptance criteria, add meaningful isolated tests, and update relevant user documentation. Keep process ownership, deterministic plans and CLI/TUI behavior consistent. Run make check and fix failures. Do not push or publish.
+"""
+
+[[step]]
+name = "review"
+depends_on = ["implement"]
+prompt = """
+Independently review the changes for {{work_item_number}} against the work item and grand architecture. Focus on lifecycle ownership, rollback, bounded waits, variant correctness and terminal responsiveness. Fix concrete defects and run make check. Record remaining limits and a short manual test plan. Do not push or publish.
+"""
+
+[[teardown]]
+type = "run_shell"
+command = "make check"
