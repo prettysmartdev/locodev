@@ -7,7 +7,7 @@ use lcd_app::{Application, Command, EnvironmentContext, Progress, System};
 use lcd_profile::Profile;
 use std::{
     fs,
-    io::{self, IsTerminal, Read, Seek, SeekFrom, Write},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -59,6 +59,11 @@ enum Action {
         repo: Option<String>,
         #[arg(short, long)]
         follow: bool,
+        /// Resume the stream token printed by --print-cursor
+        #[arg(long)]
+        cursor: Option<String>,
+        #[arg(long)]
+        print_cursor: bool,
     },
     /// List named service URLs for the selected profile variant
     Urls,
@@ -123,6 +128,14 @@ fn entry() -> Result<()> {
         Action::Tui => tui::run(app)?,
         Action::Supervise => supervise(app.context().engine())?,
         action => {
+            let (cursor, print_cursor) = match &action {
+                Action::Logs {
+                    cursor,
+                    print_cursor,
+                    ..
+                } => (cursor.clone(), *print_cursor),
+                _ => (None, false),
+            };
             let follow = matches!(action, Action::Logs { follow: true, .. });
             let response = app.execute(request(action), |event| {
                 if let Progress::Message { text, .. } = event {
@@ -131,7 +144,7 @@ fn entry() -> Result<()> {
             })?;
             print!("{}", response.text);
             if let Some(path) = response.log {
-                logs(&path, follow)?;
+                logs(&path, follow, cursor.as_deref(), print_cursor)?;
             }
         }
     }
@@ -141,7 +154,12 @@ fn supervise(engine: &lcd_engine::Engine) -> Result<()> {
     let cancelled = Arc::new(AtomicBool::new(false));
     let signal = cancelled.clone();
     ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
-    engine.supervise(cancelled)
+    let result = engine.supervise(cancelled);
+    if let Err(error) = &result {
+        let mut log = lcd_engine::logs::Writer::new(&engine.log())?;
+        log.append(lcd_engine::logs::safe(&format!("Supervisor failed: {error:#}\n")).as_bytes())?;
+    }
+    result
 }
 fn progress(message: String) {
     if io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none() {
@@ -236,22 +254,40 @@ fn request(action: Action) -> Command {
         Action::Tui | Action::Supervise => unreachable!("frontend selection precedes dispatch"),
     }
 }
-fn logs(path: &Path, follow: bool) -> Result<()> {
-    let mut file = fs::File::open(path)
-        .with_context(|| format!("no logs at {}; run lcd up first", path.display()))?;
-    let length = file.metadata()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(64 * 1024)))?;
+fn logs(path: &Path, follow: bool, token: Option<&str>, print_cursor: bool) -> Result<()> {
+    let stream = path
+        .file_name()
+        .context("invalid log stream")?
+        .to_string_lossy();
+    let mut cursor = if let Some(token) = token {
+        let (identity, offset) = token
+            .rsplit_once(':')
+            .context("invalid cursor token; use --print-cursor")?;
+        ensure!(
+            identity == stream,
+            "cursor belongs to a different repository or generation; replay retained logs without --cursor"
+        );
+        Some(offset.parse::<u64>().context("invalid cursor offset")?)
+    } else {
+        None
+    };
     let cancel = Arc::new(AtomicBool::new(false));
     if follow {
         let signal = cancel.clone();
         ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
     }
     loop {
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        print!("{}", safe_text(&String::from_utf8_lossy(&bytes)));
+        let page = Application::log_page(path, cursor)?;
+        cursor = Some(page.cursor);
+        if page.gap {
+            eprintln!("[lcd] log gap: requested range expired; resumed retained output");
+        }
+        print!("{}", page.text);
         io::stdout().flush()?;
         if !follow || cancel.load(Ordering::Relaxed) {
+            if print_cursor {
+                eprintln!("{stream}:{}", page.cursor);
+            }
             break;
         }
         thread::sleep(Duration::from_millis(100));

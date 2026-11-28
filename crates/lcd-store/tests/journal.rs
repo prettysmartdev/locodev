@@ -140,3 +140,31 @@ fn busy_is_explicit_and_does_not_commit_intent() {
     db.execute_batch("ROLLBACK").unwrap();
     assert!(store.snapshot("env").unwrap().operations.is_empty());
 }
+
+#[test]
+fn typed_evidence_survives_reopen_and_latest_failure_replaces_success() {
+    use lcd_store::evidence::{Kind, Observation, Outcome};
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("db.sqlite");
+    let mut store = lcd_store::Store::open(&path).unwrap();
+    let mut o = Observation {
+        kind: Kind::Readiness,
+        subject: "api".into(),
+        generation: "one".into(),
+        timestamp: 10,
+        outcome: Outcome::Success,
+        diagnostic: "passed".into(),
+    };
+    store.save_evidence("environment", &o).unwrap();
+    o.outcome = Outcome::Failure;
+    o.diagnostic = "retry".into();
+    store.save_evidence("environment", &o).unwrap();
+    drop(store);
+    let evidence = lcd_store::Store::open(&path)
+        .unwrap()
+        .evidence("environment")
+        .unwrap();
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].outcome, Outcome::Failure);
+    assert_eq!(evidence[0].fresh_outcome(41, 30), Outcome::Stale);
+}

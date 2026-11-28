@@ -1,4 +1,6 @@
 schema = 1
+# Optional bounded service log retention (defaults shown).
+logs = { segment_bytes = 262144, files = 4 }
 name = "fullstack"
 default_variant = "dev"
 # Layout: <workspace>/api and <workspace>/web. Run lcd from either repo.
@@ -11,6 +13,8 @@ web = "dev"
 [variants.api_only]
 api = "mock"
 [repos.api]
+# Default: interpret exit status only; output stays diagnostic.
+probe_format = "exit_status"
 path = "api"
 urls = { api = "http://localhost:3001", admin = "http://localhost:3001/admin" }
 prerequisites = [{ argv = ["node", "--version"] }]
@@ -19,6 +23,9 @@ pull = { argv = ["git", "pull", "--ff-only"] }
 test = { argv = ["npm", "test"], timeout_secs = 120 }
 
 [repos.api.variants.dev]
+ready_format = "exit_status"
+# For structured checks use ready_format = "structured" and emit exactly:
+# status = "success" (or "failure") as TOML, with no extra output.
 command = { argv = ["npm", "run", "dev"] }
 reload = "native"
 ready = { argv = ["curl", "--fail", "--silent", "http://localhost:3001/health"], timeout_secs = 20 }
