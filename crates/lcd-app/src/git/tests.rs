@@ -12,6 +12,9 @@ impl BrowserAdapter for NoProcess {
     }
 }
 fn fixture() -> (tempfile::TempDir, Application) {
+    fixture_with_dependencies("")
+}
+fn fixture_with_dependencies(dependencies: &str) -> (tempfile::TempDir, Application) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     for name in ["a", "b"] {
@@ -53,6 +56,7 @@ b="dev"
 [repos.a]
 path="a"
 [repos.a.variants.dev]
+{dependencies}
 command={{argv=["true"]}}
 [repos.b]
 path="b"
@@ -176,6 +180,8 @@ struct FakeHost {
     created: Mutex<BTreeSet<String>>,
     bodies: Mutex<std::collections::BTreeMap<String, String>>,
     fail_link: Mutex<bool>,
+    fail_create: Mutex<Option<String>>,
+    lose_response: Mutex<Option<String>>,
 }
 impl GitHost for FakeHost {
     fn execute(&self, _: &Path, args: &[&str]) -> Result<String> {
@@ -199,11 +205,14 @@ impl GitHost for FakeHost {
                 let repo = value("--repo");
                 let url = format!("https://{repo}/pull/1");
                 let body = fs::read_to_string(value("--body-file"))?;
-                assert_eq!(body, "Body with `code` and $dollar\n\n");
+                assert!(body.starts_with("Body with `code` and $dollar\n\n"));
+                if self.fail_create.lock().unwrap().as_deref() == Some(repo) {
+                    anyhow::bail!("creation rejected");
+                }
                 self.created.lock().unwrap().insert(repo.into());
                 self.bodies.lock().unwrap().insert(url.clone(), body);
                 // Simulate remote success with a lost response for the first repo.
-                if repo.ends_with("/a") {
+                if self.lose_response.lock().unwrap().as_deref() == Some(repo) {
                     anyhow::bail!("response lost");
                 }
                 Ok(url)
@@ -241,6 +250,7 @@ fn lost_pr_response_is_discovered_and_link_failures_preserve_authored_content() 
     }
     app.save_group("change", &mut g).unwrap();
     let host = Arc::new(FakeHost::default());
+    *host.lose_response.lock().unwrap() = Some("github.com/fixture/a".into());
     let app = app.with_git_host(host.clone());
     assert!(app.git_worker("change", "pr", g.revision).is_err());
     let partial = app.group("change").unwrap();
@@ -285,4 +295,170 @@ fn draft_text_survives_incomplete_toml_and_reopen() {
     assert_eq!(app.git_draft("change").unwrap(), draft);
     assert!(app.git_command("save", "change", draft).is_err());
     assert_eq!(app.git_draft("change").unwrap(), draft);
+}
+
+fn dependency_pr_fixture() -> (tempfile::TempDir, Application, Arc<FakeHost>) {
+    let (dir, app) = fixture_with_dependencies("dependencies={b=\"dev\"}");
+    let mut group = reviewed(&app);
+    // Deliberately save A before B to prove editable order is not execution order.
+    group.repos.sort_by(|a, b| a.repo.cmp(&b.repo));
+    app.git_command("save", "change", &toml::to_string(&group).unwrap())
+        .unwrap();
+    let group = app.group("change").unwrap();
+    assert_eq!(group.repos[0].repo, "a");
+    app.git_worker("change", "commit", group.revision).unwrap();
+    let group = app.group("change").unwrap();
+    app.git_worker("change", "push", group.revision).unwrap();
+    let mut group = app.group("change").unwrap();
+    for repo in &mut group.repos {
+        repo.origin = format!("https://github.com/fixture/{}.git", repo.repo);
+        run(&repo.path, &["remote", "set-url", "origin", &repo.origin]).unwrap();
+    }
+    app.save_group("change", &mut group).unwrap();
+    let host = Arc::new(FakeHost::default());
+    (dir, app.with_git_host(host.clone()), host)
+}
+fn created_repos(host: &FakeHost) -> Vec<String> {
+    host.calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|call| call[0] == "pr" && call[1] == "create")
+        .map(|call| call[call.iter().position(|s| s == "--repo").unwrap() + 1].clone())
+        .collect()
+}
+#[test]
+fn dependency_pr_is_created_first_and_linked_in_the_initial_dependent_body() {
+    let (_dir, app, host) = dependency_pr_fixture();
+    let group = app.group("change").unwrap();
+    app.git_worker("change", "pr", group.revision).unwrap();
+    assert_eq!(
+        created_repos(&host),
+        ["github.com/fixture/b", "github.com/fixture/a"]
+    );
+    let bodies = host.bodies.lock().unwrap();
+    assert_eq!(
+        bodies["https://github.com/fixture/b/pull/1"],
+        "Body with `code` and $dollar\n\n"
+    );
+    assert!(
+        bodies["https://github.com/fixture/a/pull/1"]
+            .contains("- b: https://github.com/fixture/b/pull/1")
+    );
+    // No later edit/links action was needed to supply A's dependency URL.
+    assert!(!host.calls.lock().unwrap().iter().any(|c| c[1] == "edit"));
+}
+#[test]
+fn failed_or_uncertain_dependency_blocks_dependents_and_resumes_without_duplicates() {
+    for lost_response in [false, true] {
+        let (_dir, app, host) = dependency_pr_fixture();
+        let fault = if lost_response {
+            &host.lose_response
+        } else {
+            &host.fail_create
+        };
+        *fault.lock().unwrap() = Some("github.com/fixture/b".into());
+        let group = app.group("change").unwrap();
+        assert!(app.git_worker("change", "pr", group.revision).is_err());
+        assert_eq!(created_repos(&host), ["github.com/fixture/b"]);
+        let group = app.group("change").unwrap();
+        assert!(
+            group.repos[0]
+                .error
+                .contains("dependency b has no confirmed PR")
+        );
+        *fault.lock().unwrap() = None;
+        app.git_worker("change", "pr", group.revision).unwrap();
+        let calls = created_repos(&host);
+        assert_eq!(calls.last().unwrap(), "github.com/fixture/a");
+        assert_eq!(
+            calls.iter().filter(|r| r.ends_with("/b")).count(),
+            if lost_response { 1 } else { 2 }
+        );
+        assert!(
+            host.bodies.lock().unwrap()["https://github.com/fixture/a/pull/1"]
+                .contains("https://github.com/fixture/b/pull/1")
+        );
+    }
+}
+#[test]
+fn existing_dependent_pr_gets_dependency_link_without_losing_authored_edits() {
+    let (_dir, app, host) = dependency_pr_fixture();
+    host.created
+        .lock()
+        .unwrap()
+        .insert("github.com/fixture/a".into());
+    host.bodies.lock().unwrap().insert(
+        "https://github.com/fixture/a/pull/1".into(),
+        "External authored edits\n".into(),
+    );
+    let group = app.group("change").unwrap();
+    app.git_worker("change", "pr", group.revision).unwrap();
+    let body = host.bodies.lock().unwrap()["https://github.com/fixture/a/pull/1"].clone();
+    assert!(body.starts_with("External authored edits\n"));
+    assert!(body.contains("https://github.com/fixture/b/pull/1"));
+    let group = app.group("change").unwrap();
+    app.git_worker("change", "pr", group.revision).unwrap();
+    assert_eq!(
+        host.bodies.lock().unwrap()["https://github.com/fixture/a/pull/1"],
+        body
+    );
+    assert_eq!(created_repos(&host), ["github.com/fixture/b"]);
+}
+
+#[test]
+fn group_order_keeps_transitive_runtime_edges_but_not_presence_only_edges() {
+    let (_dir, app) = fixture();
+    let group = reviewed(&app); // a,b document order
+    let mut profile = lcd_profile::Profile::parse(app.context.source()).unwrap();
+    let mut middle = lcd_profile::Profile::parse(app.context.source())
+        .unwrap()
+        .repos
+        .remove("b")
+        .unwrap();
+    middle.path = "middle".into();
+    middle
+        .variants
+        .get_mut("dev")
+        .unwrap()
+        .dependencies
+        .insert("b".into(), "dev".into());
+    profile.repos.insert("middle".into(), middle);
+    profile
+        .variants
+        .get_mut("dev")
+        .unwrap()
+        .insert("middle".into(), "dev".into());
+    profile
+        .repos
+        .get_mut("a")
+        .unwrap()
+        .variants
+        .get_mut("dev")
+        .unwrap()
+        .dependencies
+        .insert("middle".into(), "dev".into());
+    assert_eq!(
+        submission_order(&profile, "dev", &group).unwrap(),
+        vec![(1, vec![]), (0, vec![1])]
+    );
+    let mut subset = group.clone();
+    subset.repos.remove(1);
+    assert_eq!(
+        submission_order(&profile, "dev", &subset).unwrap(),
+        vec![(0, vec![])]
+    );
+    let mode = profile
+        .repos
+        .get_mut("a")
+        .unwrap()
+        .variants
+        .get_mut("dev")
+        .unwrap();
+    mode.dependencies.clear();
+    mode.requires_present.push("b".into());
+    assert_eq!(
+        submission_order(&profile, "dev", &group).unwrap(),
+        vec![(0, vec![]), (1, vec![])]
+    );
 }

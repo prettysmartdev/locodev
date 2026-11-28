@@ -4,10 +4,12 @@ use lcd_engine::git::{run, text};
 mod model;
 pub use model::{Group, Repo};
 mod mechanisms;
+mod submission;
 mod worker;
 use mechanisms::*;
 pub use mechanisms::{GitHost, SystemGitHost};
 use std::collections::BTreeSet;
+use submission::submission_order;
 
 impl Application {
     pub fn git_draft(&self, id: &str) -> Result<String> {
