@@ -1,12 +1,12 @@
 //! Strict profile schema and repository discovery. Relative paths share one anchor.
 use anyhow::{Context, Result, bail, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LogPolicy {
     pub segment_bytes: u64,
@@ -20,7 +20,7 @@ impl Default for LogPolicy {
         }
     }
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Profile {
     pub schema: u32,
@@ -33,7 +33,7 @@ pub struct Profile {
     pub default_variant: String,
     pub variants: BTreeMap<String, BTreeMap<String, String>>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repo {
     #[serde(default)]
@@ -46,10 +46,13 @@ pub struct Repo {
     pub probe_format: ProbeFormat,
     pub pull: Option<Command>,
     pub test: Option<Command>,
+    /// Explicit promise that tests do not mutate watched/runtime files.
+    #[serde(default)]
+    pub test_safe_while_running: bool,
     #[serde(default)]
     pub variants: BTreeMap<String, Variant>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variant {
     #[serde(default)]
@@ -71,14 +74,14 @@ pub struct Variant {
     #[serde(default)]
     pub watch: Vec<PathBuf>,
 }
-#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ProbeFormat {
     #[default]
     ExitStatus,
     Structured,
 }
-#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Reload {
     #[default]
@@ -86,7 +89,7 @@ pub enum Reload {
     Native,
     Restart,
 }
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
     pub argv: Vec<String>,
@@ -160,6 +163,10 @@ impl Profile {
         let mut paths = std::collections::BTreeSet::new();
         for (name, repo) in &self.repos {
             ensure!(!name.is_empty(), "repo name cannot be empty");
+            ensure!(
+                !repo.test_safe_while_running || repo.test.is_some(),
+                "{name}: test_safe_while_running requires a test command"
+            );
             ensure!(
                 !repo.path.as_os_str().is_empty()
                     && repo

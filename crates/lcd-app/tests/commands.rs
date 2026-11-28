@@ -81,7 +81,9 @@ fn shared_commands_plan_probes_urls_and_browser_failure() {
         Command::Pull,
         Command::Test,
     ] {
-        assert!(app.execute(command, |_| {}).is_ok());
+        let name = command.name();
+        let result = app.execute(command, |_| {});
+        assert!(result.is_ok(), "{name}: {result:?}");
     }
     assert!(fake.calls.lock().unwrap().is_empty());
     let error = app

@@ -16,6 +16,13 @@ use std::{
 
 pub trait ProcessAdapter: Send + Sync {
     fn launch(&self, context: &EnvironmentContext) -> Result<()>;
+    fn launch_operation(
+        &self,
+        context: &EnvironmentContext,
+        _operation: Option<i64>,
+    ) -> Result<()> {
+        self.launch(context)
+    }
 }
 pub trait BrowserAdapter: Send + Sync {
     fn open(&self, url: &str) -> Result<()>;
@@ -64,6 +71,16 @@ impl Application {
             browser,
         }
     }
+    pub fn reconnect(&self) -> Result<Self> {
+        let e = self.context.engine();
+        let mut context = EnvironmentContext::saved(&e.home, &e.key)?;
+        context.desired_variant = self.context.desired_variant.clone();
+        Ok(Self::new(
+            context,
+            self.process.clone(),
+            self.browser.clone(),
+        ))
+    }
     pub fn context(&self) -> &EnvironmentContext {
         &self.context
     }
@@ -99,7 +116,7 @@ impl Application {
     pub fn execute(
         &self,
         command: Command,
-        mut progress: impl FnMut(Progress),
+        progress: impl FnMut(Progress),
     ) -> std::result::Result<Response, ApplicationError> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let request_id = format!(
@@ -111,10 +128,20 @@ impl Application {
                 .as_nanos(),
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         );
+        self.execute_request(&request_id, command, progress)
+    }
+    pub fn execute_request(
+        &self,
+        request_id: &str,
+        command: Command,
+        mut progress: impl FnMut(Progress),
+    ) -> std::result::Result<Response, ApplicationError> {
+        let request_id = request_id.to_owned();
         let engine = self.context.engine();
         let durable = matches!(
             command,
-            Command::Up
+            Command::Apply { .. }
+                | Command::Up
                 | Command::Down
                 | Command::Doctor
                 | Command::Probe
@@ -128,11 +155,33 @@ impl Application {
         if durable {
             let started = (|| -> Result<_> {
                 let mut db = Store::open(&engine.home.join("data/db.sqlite"))?;
-                let id = db.begin(self.context.generation(), command.name())?;
-                Ok((db, id))
+                let (id, previous) =
+                    db.begin_request(self.context.generation(), command.name(), Some(&request_id))?;
+                Ok((db, id, previous))
             })();
             match started {
-                Ok((db, id)) => {
+                Ok((_, id, Some(outcome))) => {
+                    return if outcome == Outcome::Completed {
+                        Ok(Response {
+                            request_id,
+                            operation: Some(id),
+                            text: format!(
+                                "Operation #{id}: {outcome:?} (existing outcome; effects not repeated)\n"
+                            ),
+                            log: None,
+                        })
+                    } else {
+                        Err(ApplicationError {
+                            request_id,
+                            operation: Some(id),
+                            outcome,
+                            message: format!(
+                                "Operation #{id}: {outcome:?}; observe status or cancel with down; effects not repeated"
+                            ),
+                        })
+                    };
+                }
+                Ok((db, id, None)) => {
                     store = Some(db);
                     operation = Some(id);
                     progress(Progress::Started { operation: id });
@@ -148,12 +197,12 @@ impl Application {
                 }
             }
         }
-        let result = self.dispatch(&command, |text| {
+        let result = self.dispatch(&command, operation, |text| {
             if let Some(operation) = operation {
                 progress(Progress::Message { operation, text });
             }
         });
-        let outcome = if result.is_ok() {
+        let mut outcome = if result.is_ok() {
             Outcome::Completed
         } else if matches!(command, Command::Up | Command::Down) {
             Outcome::Uncertain
@@ -161,6 +210,13 @@ impl Application {
             Outcome::Failed
         };
         if let (Some(db), Some(id)) = (&mut store, operation) {
+            if matches!(command, Command::Up)
+                && let Ok(snapshot) = db.snapshot(&engine.key)
+                && let Some(saved) = snapshot.operations.iter().find(|o| o.id == id)
+                && saved.outcome != Outcome::Uncertain
+            {
+                outcome = saved.outcome;
+            }
             if let Err(error) = db.finish(&engine.key, id, outcome) {
                 return Err(ApplicationError {
                     request_id: request_id.clone(),
@@ -203,21 +259,50 @@ impl Application {
     fn dispatch(
         &self,
         command: &Command,
+        operation: Option<i64>,
         progress: impl FnMut(String),
     ) -> Result<(String, Option<PathBuf>)> {
         let e = self.context.engine();
         let text = match command {
+            Command::Preview | Command::Apply { .. } => {
+                let desired = self.context.proposed()?;
+                desired.engine().check_paths()?;
+                let id = desired.generation().id.clone();
+                let token = format!("{}:{id}", e.generation());
+                let preview = format!(
+                    "Stop generation {} in reverse dependency order; release leases; start generation {} variant {} in dependency order. External effects are not rolled back. Apply with: lcd apply {}\n",
+                    e.generation(),
+                    id,
+                    desired.engine().variant,
+                    token
+                );
+                if let Command::Apply { generation } = command {
+                    ensure!(
+                        *generation == token,
+                        "desired profile changed since review; run lcd preview again"
+                    );
+                    self.execute(Command::Down, ignore_progress as fn(Progress))?;
+                    let next = Self::new(desired, self.process.clone(), self.browser.clone());
+                    next.execute(Command::Up, ignore_progress as fn(Progress)).with_context(|| format!("generation {id} failed after stopping {}; previous private snapshot retained; inspect logs and preview before retry", e.generation()))?.text
+                } else {
+                    preview
+                }
+            }
+
             Command::Validate => Self::validate(
                 Path::new(&self.context.generation().profile),
                 Some(&e.variant),
             )?,
             Command::Up => {
-                self.process.launch(&self.context)?;
+                self.process.launch_operation(&self.context, operation)?;
                 e.request("status")?
             }
-            Command::Down => e.request("down")?,
+            Command::Down => e.down()?,
             Command::Status => {
                 let mut text = e.status();
+                if e.drift() {
+                    text += "Desired profile differs or is unavailable; showing frozen running generation. Preview before applying changes.\n";
+                }
                 match self.observations() {
                     Ok(observations) => {
                         for mut observation in observations {
@@ -301,3 +386,5 @@ impl Application {
         Ok((text, None))
     }
 }
+
+fn ignore_progress(_: Progress) {}

@@ -9,3 +9,5 @@ Prefer pure table-driven graph/schema tests and a few lifecycle integration test
 No release pipeline is bootstrapped yet. Add artifact builds and checksum publication once the runtime contract stabilizes; avoid importing awman's VM/browser release matrix.
 
 For an optional end-to-end terminal check, run `make build && python3 scripts/smoke.py` (Python 3.11+). It exercises background startup, sibling-repo reconnection, log/URL listing, normal detach and abrupt TUI termination at two terminal sizes, immediate post-down commands and failed startup. It uses a temporary home and fixture services. It does not open a real browser or contact Git remotes.
+
+After building, `python3 scripts/lifecycle-smoke.py` checks generation changes, safe-test compatibility, frontend loss during startup, supervisor SIGKILL and concurrent fenced recovery using isolated local processes. It verifies fixture process identity before manual cleanup; no developer services are used.

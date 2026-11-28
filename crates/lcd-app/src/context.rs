@@ -8,6 +8,7 @@ pub struct EnvironmentContext {
     engine: Engine,
     generation: Generation,
     source: String,
+    pub desired_variant: Option<String>,
 }
 impl EnvironmentContext {
     pub fn resolve(path: &Path, cwd: &Path, home: PathBuf, variant: Option<&str>) -> Result<Self> {
@@ -15,9 +16,12 @@ impl EnvironmentContext {
         let source = std::fs::read_to_string(&path)?;
         let profile = Profile::parse(&source)?;
         let variant = variant.unwrap_or(&profile.default_variant).to_owned();
+        lcd_plan::validate_all(&profile)?;
         lcd_plan::plan(&profile, &variant)?;
         let root = profile.locate(cwd)?.canonicalize()?;
-        Self::from_snapshot(&path, root, home, variant, source)
+        let mut context = Self::from_snapshot(&path, root, home, variant.clone(), source)?;
+        context.desired_variant = Some(variant);
+        Ok(context)
     }
     /// Internal supervisor handoff: use the already resolved source and root, never rediscover.
     pub fn from_snapshot(
@@ -28,6 +32,7 @@ impl EnvironmentContext {
         source: String,
     ) -> Result<Self> {
         let profile = Profile::parse(&source)?;
+        lcd_plan::validate_all(&profile)?;
         lcd_plan::plan(&profile, &variant)?;
         let engine = Engine::new(profile, root, home, path, variant)?;
         let generation = Generation {
@@ -42,10 +47,70 @@ impl EnvironmentContext {
             engine,
             generation,
             source,
+            desired_variant: None,
         })
+    }
+    pub fn proposed(&self) -> Result<Self> {
+        let e = self.engine();
+        let source = std::fs::read_to_string(&e.profile_path)?;
+        let profile = Profile::parse(&source)?;
+        let variant = self
+            .desired_variant
+            .as_deref()
+            .unwrap_or(&profile.default_variant)
+            .to_string();
+        let root = profile
+            .root
+            .unwrap_or_else(|| e.root.clone())
+            .canonicalize()?;
+        Self::from_snapshot(&e.profile_path, root, e.home.clone(), variant, source)
+    }
+    pub fn saved(home: &Path, key: &str) -> Result<Self> {
+        let engine = Engine::saved(home, key)?;
+        Self::from_snapshot(
+            &engine.profile_path,
+            engine.root.clone(),
+            home.into(),
+            engine.variant.clone(),
+            engine.saved_source()?,
+        )
+    }
+    pub fn connect(path: &Path, cwd: &Path, home: PathBuf, variant: Option<&str>) -> Result<Self> {
+        // Prefer the live snapshot, even when the desired file is invalid or removed.
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            cwd.join(path)
+        };
+        let canonical = absolute.canonicalize().unwrap_or(absolute);
+        if let Ok(entries) = std::fs::read_dir(home.join("data")) {
+            for entry in entries.flatten() {
+                if let Some(key) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.strip_suffix(".generation.toml"))
+                {
+                    let Ok(mut saved) = Self::saved(&home, key) else {
+                        continue;
+                    };
+                    saved.desired_variant = variant.map(str::to_string);
+                    if saved.engine.profile_path == canonical
+                        && cwd.starts_with(&saved.engine.root)
+                        && saved.engine.request("status").is_ok()
+                    {
+                        return Ok(saved);
+                    }
+                }
+            }
+        }
+        Self::resolve(path, cwd, home, variant)
     }
     pub(crate) fn source(&self) -> &str {
         &self.source
+    }
+    pub fn with_operation(mut self, operation: Option<i64>) -> Self {
+        self.engine.operation = operation;
+        self
     }
     pub fn engine(&self) -> &Engine {
         &self.engine

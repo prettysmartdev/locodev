@@ -13,6 +13,7 @@ web = "dev"
 [variants.api_only]
 api = "mock"
 [repos.api]
+# Set test_safe_while_running = true only for tests that do not mutate runtime/watched files.
 # Default: interpret exit status only; output stays diagnostic.
 probe_format = "exit_status"
 path = "api"

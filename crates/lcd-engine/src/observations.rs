@@ -21,6 +21,19 @@ pub struct Execution {
     pub diagnostic: String,
 }
 pub fn execute(command: &Command, cwd: &Path) -> Execution {
+    execute_cancel(command, cwd, &std::sync::atomic::AtomicBool::new(false))
+}
+pub fn execute_cancel(
+    command: &Command,
+    cwd: &Path,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Execution {
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Execution {
+            outcome: Outcome::Failure,
+            diagnostic: "cancelled before launch".into(),
+        };
+    }
     let mut p = process(command, cwd);
     p.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match p.spawn() {
@@ -76,7 +89,7 @@ pub fn execute(command: &Command, cwd: &Path) -> Execution {
     };
     let deadline = Instant::now() + Duration::from_secs(command.timeout_secs);
     let outcome = loop {
-        match running.children[0].1.try_wait() {
+        match crate::exited(&running.children[0].1) {
             Ok(Some(status)) => {
                 break if status.success() {
                     Outcome::Success
@@ -87,12 +100,15 @@ pub fn execute(command: &Command, cwd: &Path) -> Execution {
             Err(_) => break Outcome::Unavailable,
             _ => (),
         }
+        if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+            break Outcome::Failure;
+        }
         if Instant::now() >= deadline {
             break Outcome::Timeout;
         }
         thread::sleep(Duration::from_millis(20));
     };
-    running.stop();
+    let cleanup = running.stop();
     done.store(true, std::sync::atomic::Ordering::Relaxed);
     // Escaped descendants cannot hold finite command capture open.
     let _ = stdout.join();
@@ -112,6 +128,15 @@ pub fn execute(command: &Command, cwd: &Path) -> Execution {
     }
     if truncated {
         diagnostic.push_str("\n[diagnostic truncated at 64 KiB]");
+    }
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        diagnostic.insert_str(0, "cancelled; ");
+    }
+    if let Err(error) = cleanup {
+        return Execution {
+            outcome: Outcome::Unavailable,
+            diagnostic: format!("ownership unknown: {error:#}"),
+        };
     }
     Execution {
         outcome,
@@ -270,7 +295,7 @@ use lcd_store::Store;
 impl crate::Engine {
     pub fn evidence(&self) -> Result<Vec<self::Observation>> {
         let mut evidence = Store::open(&self.home.join("data/db.sqlite"))?.evidence(&self.key)?;
-        let live = self.request("status").is_ok();
+        let live = self.request("ready").is_ok_and(|s| s == "ready");
         for step in plan(&self.profile, &self.variant)? {
             evidence.push(self::Observation {
                 kind: self::Kind::Liveness,
@@ -312,6 +337,7 @@ impl crate::Engine {
     pub fn probe(&self, doctor: bool, mut progress: impl FnMut(String)) -> Result<()> {
         use self::{Execution, Kind, Outcome};
         let mut failed = false;
+        let mut failures = Vec::new();
         for (name, _) in presence_requirements(&self.profile, &self.variant)? {
             let present = self.root.join(&self.profile.repos[&name].path).is_dir();
             let o = self.save_probe(
@@ -387,6 +413,9 @@ impl crate::Engine {
                     self::interpret(self::execute(command, &cwd), structured),
                 )?;
                 failed |= o.outcome != Outcome::Success;
+                if o.outcome != Outcome::Success {
+                    failures.push(o.display(self::now()));
+                }
                 progress(o.display(self::now()));
             }
             if !doctor {
@@ -398,7 +427,8 @@ impl crate::Engine {
         }
         ensure!(
             !failed,
-            "one or more checks failed; inspect typed evidence and retry lcd probe or lcd doctor"
+            "one or more checks failed: {}; inspect typed evidence and retry lcd probe or lcd doctor",
+            failures.join("; ")
         );
         Ok(())
     }

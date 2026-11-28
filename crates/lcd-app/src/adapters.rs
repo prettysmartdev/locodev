@@ -10,7 +10,10 @@ use std::{
 pub struct System;
 impl ProcessAdapter for System {
     fn launch(&self, context: &EnvironmentContext) -> Result<()> {
-        up(context.engine(), context)
+        up(context.engine(), context, None)
+    }
+    fn launch_operation(&self, context: &EnvironmentContext, operation: Option<i64>) -> Result<()> {
+        up(context.engine(), context, operation)
     }
 }
 impl BrowserAdapter for System {
@@ -18,7 +21,7 @@ impl BrowserAdapter for System {
         open_url(url)
     }
 }
-fn up(engine: &Engine, context: &EnvironmentContext) -> Result<()> {
+fn up(engine: &Engine, context: &EnvironmentContext, operation: Option<i64>) -> Result<()> {
     if engine.request("status").is_ok() {
         bail!("environment already running; use lcd down before selecting or starting a variant");
     }
@@ -33,6 +36,9 @@ fn up(engine: &Engine, context: &EnvironmentContext) -> Result<()> {
         .arg(&engine.variant)
         .arg("--snapshot-root")
         .arg(&engine.root);
+    if let Some(id) = operation {
+        command.arg("--operation-id").arg(id.to_string());
+    }
     command
         .arg("supervise")
         .stdin(Stdio::piped())
@@ -82,12 +88,15 @@ fn up(engine: &Engine, context: &EnvironmentContext) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(budget + 15);
     loop {
         if let Some(status) = child.try_wait()? {
+            let diagnostic = lcd_engine::logs::read(&engine.log(), None)
+                .map(|p| p.text)
+                .unwrap_or_default();
             bail!(
-                "startup failed ({status}); inspect {} or lcd logs",
+                "startup failed ({status}); inspect {} or lcd logs: {diagnostic}",
                 engine.log().display()
             );
         }
-        if engine.request("status").is_ok() {
+        if engine.request("ready").is_ok_and(|s| s == "ready") {
             break;
         }
         if Instant::now() >= deadline {

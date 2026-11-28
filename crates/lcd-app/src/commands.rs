@@ -1,6 +1,8 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Validate,
+    Preview,
+    Apply { generation: String },
     Up,
     Down,
     Status,
@@ -18,6 +20,14 @@ pub struct CommandInfo {
     pub arguments: &'static [&'static str],
 }
 pub const CATALOGUE: &[CommandInfo] = &[
+    CommandInfo {
+        name: "preview",
+        arguments: &[],
+    },
+    CommandInfo {
+        name: "apply",
+        arguments: &["generation"],
+    },
     CommandInfo {
         name: "validate",
         arguments: &[],
@@ -70,6 +80,8 @@ pub const CATALOGUE: &[CommandInfo] = &[
 impl Command {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Preview => "preview",
+            Self::Apply { .. } => "apply",
             Self::Validate => "validate",
             Self::Up => "up",
             Self::Down => "down",
