@@ -33,6 +33,12 @@ Verification on Linux: `make check` passes all 73 tests, `cargo build --workspac
 
 Explicit limitations: selection is whole-file; unresolved histories, hooks that alter reviewed trees and unsupported origins require manual reconciliation. Effects freeze group drafts; changed selections use a new group. Git/gh calls have finite budgets and fail closed on capture overflow. There is no automatic group eviction at capacity. PR body updates have gh's ordinary concurrent-edit semantics rather than a remote atomic compare-and-swap. These restrictions are documented in the executable workflow, not hidden recovery actions.
 
+## Follow-up: dependency-ordered submission and CI lock regression
+
+Grouped effects use the existing runtime plan rather than editable document order. PR submission confirms dependency PR URLs before opening dependents and includes those links in the initial body. Failure or response loss blocks dependent submission until retry reconciles the dependency; unrelated repos continue. Existing dependent bodies preserve external edits. Regression coverage includes reversed document order, initial-body links, rejected/lost dependency responses, existing PRs, transitive dependencies through omitted repos and presence-only requirements.
+
+The failed macOS push job (`141030493627`) reported `cancellation_before_launch_has_no_effects`: immediate `down` could still find the environment lock busy. Environment lock guards now explicitly unlock before closing, so a descriptor duplicated by a concurrent fork cannot extend ownership after supervisor cleanup. A deterministic duplicate-descriptor regression covers this lifetime, without adding sleeps or weakening the lifecycle assertion. Follow-up validation: `make check` (78 tests), workspace build, Git editor/worker smoke and `git diff --check` pass on Linux.
+
 ## Historical baseline and implementation plan
 
 The sections below preserve the original baseline and checkpoints; the completion evidence above supersedes their planned-status wording.

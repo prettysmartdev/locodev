@@ -38,6 +38,7 @@ impl Application {
             g.revision == revision,
             "group changed before worker acquired ownership"
         );
+        let order = submission_order(&e.profile, &e.variant, &g)?;
         // Validate the complete group before starting any effects.
         for repo in &g.repos {
             let path = self.git_path(&repo.repo)?;
@@ -116,7 +117,20 @@ impl Application {
         g.started = true;
         self.save_group(id, &mut g)?;
         let mut failed = false;
-        for index in 0..g.repos.len() {
+        for (index, dependencies) in order {
+            let dependency_links = dependencies
+                .iter()
+                .map(|&dependency| {
+                    let repo = &g.repos[dependency];
+                    ensure!(
+                        !repo.pr.is_empty() && repo.error.is_empty(),
+                        "dependency {} has no confirmed PR; resume it before submitting {}",
+                        repo.repo,
+                        g.repos[index].repo
+                    );
+                    Ok(format!("- {}: {}", repo.repo, repo.pr))
+                })
+                .collect::<Result<Vec<_>>>();
             let result = (|| -> Result<()> {
                 let repo = &mut g.repos[index];
                 let path = self.git_path(&repo.repo)?;
@@ -223,61 +237,9 @@ impl Application {
                         )?;
                         repo.pushed = true;
                     }
-                    "pr" if repo.pr.is_empty() => {
-                        let existing = self.git_host.execute(
-                            &path,
-                            &[
-                                "pr",
-                                "list",
-                                "--repo",
-                                &host_repo(&repo.origin)?,
-                                "--head",
-                                &repo.branch,
-                                "--base",
-                                &repo.base,
-                                "--state",
-                                "all",
-                                "--json",
-                                "url",
-                                "--jq",
-                                ".[].url",
-                            ],
-                        )?;
-                        let urls: Vec<_> = existing.lines().filter(|s| !s.is_empty()).collect();
-                        ensure!(
-                            urls.len() <= 1,
-                            "multiple PRs match this head/base; reconcile manually"
-                        );
-                        if let Some(url) = urls.first() {
-                            repo.pr = (*url).into();
-                        } else {
-                            let body = body_file(&repo.body)?;
-                            repo.pr = self.git_host.execute(
-                                &path,
-                                &[
-                                    "pr",
-                                    "create",
-                                    "--repo",
-                                    &host_repo(&repo.origin)?,
-                                    "--head",
-                                    &repo.branch,
-                                    "--base",
-                                    &repo.base,
-                                    "--draft",
-                                    "--title",
-                                    &repo.title,
-                                    "--body-file",
-                                    body.path().to_str().context("temporary path")?,
-                                ],
-                            )?;
-                        }
-                        ensure!(
-                            repo.pr.starts_with("https://") && !repo.pr.contains('\n'),
-                            "unexpected PR URL; reobserve before retry"
-                        );
-                    }
+                    "pr" => self.submit_pr(id, repo, &dependency_links?.join("\n"))?,
                     "links" => {}
-                    "commit" | "push" | "pr" => {}
+                    "commit" | "push" => {}
                     _ => anyhow::bail!("unknown worker phase"),
                 }
                 Ok(())

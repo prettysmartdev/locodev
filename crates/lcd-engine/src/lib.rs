@@ -242,7 +242,7 @@ impl Engine {
         );
         Ok(())
     }
-    fn lock(&self) -> Result<File> {
+    fn lock(&self) -> Result<EnvironmentLock> {
         let file = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -252,7 +252,7 @@ impl Engine {
         file.try_lock_exclusive().context(
             "environment is busy or running; use lcd down before pull/test or another up",
         )?;
-        Ok(file)
+        Ok(EnvironmentLock(file))
     }
     pub fn supervise(&self, cancelled: Arc<AtomicBool>) -> Result<()> {
         self.control(cancelled)
@@ -641,5 +641,33 @@ struct SocketGuard(PathBuf);
 impl Drop for SocketGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Explicitly unlock before closing: a concurrent fork may temporarily hold a
+/// duplicate descriptor until exec, even though this descriptor is CLOEXEC.
+struct EnvironmentLock(File);
+impl Drop for EnvironmentLock {
+    fn drop(&mut self) {
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    #[test]
+    fn release_does_not_wait_for_a_duplicated_descriptor_to_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("environment.lock");
+        let file = File::create(&path).unwrap();
+        file.try_lock_exclusive().unwrap();
+        // dup has the same flock lifetime semantics as a descriptor inherited
+        // by a concurrent fork. Keep it alive across the owner's release.
+        let duplicate = file.try_clone().unwrap();
+        let guard = EnvironmentLock(file);
+        assert!(File::open(&path).unwrap().try_lock_exclusive().is_err());
+        drop(guard);
+        File::open(&path).unwrap().try_lock_exclusive().unwrap();
+        drop(duplicate);
     }
 }
