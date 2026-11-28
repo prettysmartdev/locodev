@@ -105,7 +105,8 @@ impl EnvironmentContext {
         }
         Self::resolve(path, cwd, home, variant)
     }
-    pub(crate) fn source(&self) -> &str {
+    /// Immutable configuration for private worker IPC; never journal this text.
+    pub fn source(&self) -> &str {
         &self.source
     }
     pub fn with_operation(mut self, operation: Option<i64>) -> Self {

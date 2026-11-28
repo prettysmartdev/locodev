@@ -1,4 +1,5 @@
 use super::*;
+use lcd_engine::git::{run, text};
 use std::{fs, sync::Mutex};
 struct NoProcess;
 impl ProcessAdapter for NoProcess {
@@ -67,7 +68,12 @@ command={{argv=["true"]}}
     )
     .unwrap();
     let context = EnvironmentContext::resolve(&profile, root, root.join("home"), None).unwrap();
-    let app = Application::new(context, Arc::new(NoProcess), Arc::new(NoProcess));
+    let app = Application::new(
+        context,
+        Arc::new(NoProcess),
+        Arc::new(NoProcess),
+        Arc::new(FakeHost::default()),
+    );
     (dir, app)
 }
 fn reviewed(app: &Application) -> Group {
@@ -183,7 +189,7 @@ struct FakeHost {
     fail_create: Mutex<Option<String>>,
     lose_response: Mutex<Option<String>>,
 }
-impl GitHost for FakeHost {
+impl lcd_engine::gh::GhRunner for FakeHost {
     fn execute(&self, _: &Path, args: &[&str]) -> Result<String> {
         self.calls
             .lock()
@@ -407,58 +413,29 @@ fn existing_dependent_pr_gets_dependency_link_without_losing_authored_edits() {
 }
 
 #[test]
-fn group_order_keeps_transitive_runtime_edges_but_not_presence_only_edges() {
+fn worker_acceptance_requires_durable_phase_and_preserves_drafts_on_early_exit() {
+    struct Exited;
+    impl GitWorkerHandle for Exited {
+        fn exited(&mut self) -> Result<Option<String>> {
+            Ok(Some("exit status: 1".into()))
+        }
+    }
     let (_dir, app) = fixture();
-    let group = reviewed(&app); // a,b document order
-    let mut profile = lcd_profile::Profile::parse(app.context.source()).unwrap();
-    let mut middle = lcd_profile::Profile::parse(app.context.source())
-        .unwrap()
-        .repos
-        .remove("b")
+    app.git_command("prepare", "acceptance", "feature/acceptance")
         .unwrap();
-    middle.path = "middle".into();
-    middle
-        .variants
-        .get_mut("dev")
-        .unwrap()
-        .dependencies
-        .insert("b".into(), "dev".into());
-    profile.repos.insert("middle".into(), middle);
-    profile
-        .variants
-        .get_mut("dev")
-        .unwrap()
-        .insert("middle".into(), "dev".into());
-    profile
-        .repos
-        .get_mut("a")
-        .unwrap()
-        .variants
-        .get_mut("dev")
-        .unwrap()
-        .dependencies
-        .insert("middle".into(), "dev".into());
-    assert_eq!(
-        submission_order(&profile, "dev", &group).unwrap(),
-        vec![(1, vec![]), (0, vec![1])]
+    let mut group = app.group("acceptance").unwrap();
+    let revision = group.revision;
+    assert!(
+        app.await_git_acceptance("acceptance", "commit", revision, &mut Exited)
+            .unwrap_err()
+            .to_string()
+            .contains("before acceptance")
     );
-    let mut subset = group.clone();
-    subset.repos.remove(1);
-    assert_eq!(
-        submission_order(&profile, "dev", &subset).unwrap(),
-        vec![(0, vec![])]
-    );
-    let mode = profile
-        .repos
-        .get_mut("a")
-        .unwrap()
-        .variants
-        .get_mut("dev")
+    assert_eq!(app.group("acceptance").unwrap().revision, revision);
+    group.phase = "commit running".into();
+    app.save_group("acceptance", &mut group).unwrap();
+    // A lost worker after its durable acknowledgement remains accepted work;
+    // callers must reconcile the saved group rather than silently resubmit it.
+    app.await_git_acceptance("acceptance", "commit", revision, &mut Exited)
         .unwrap();
-    mode.dependencies.clear();
-    mode.requires_present.push("b".into());
-    assert_eq!(
-        submission_order(&profile, "dev", &group).unwrap(),
-        vec![(0, vec![]), (1, vec![])]
-    );
 }

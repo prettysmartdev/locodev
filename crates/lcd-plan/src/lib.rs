@@ -1,7 +1,9 @@
 //! Pure, deterministic variant resolution and topological ordering.
 use anyhow::{Context, Result, bail};
 use lcd_profile::Profile;
+mod subset;
 use std::collections::BTreeMap;
+pub use subset::subset_order;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
     pub repo: String,

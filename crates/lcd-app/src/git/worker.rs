@@ -42,58 +42,39 @@ impl Application {
         // Validate the complete group before starting any effects.
         for repo in &g.repos {
             let path = self.git_path(&repo.repo)?;
+            let git = Repository::new(&path);
             ensure!(
                 path == repo.path,
                 "repository path changed; prepare a new group"
             );
             ensure!(!repo.review.is_empty(), "save/review selections first");
             ensure!(
-                text(&path, &["remote", "get-url", &repo.remote])? == repo.origin,
+                git.origin(&repo.remote)? == repo.origin,
                 "remote changed; reobserve manually"
             );
             ensure!(
-                text(
-                    &path,
-                    &["remote", "get-url", "--push", "--all", &repo.remote]
-                )? == repo.origin,
+                git.push_origins(&repo.remote)? == repo.origin,
                 "push destination changed; reconcile remote configuration before retry"
             );
             if phase == "push" {
-                run(
-                    &path,
-                    &[
-                        "ls-remote",
-                        "--heads",
-                        &repo.remote,
-                        &format!("refs/heads/{}", repo.branch),
-                    ],
-                )?;
+                git.remote_tip(&repo.remote, &repo.branch)?;
             }
             if phase == "commit" && repo.commit.is_empty() {
                 validate(&path, repo)?;
-                let current = text(&path, &["rev-parse", "HEAD"])?;
+                let current = git.head()?;
                 if current == repo.head {
                     ensure!(
-                        review(&path, repo)? == repo.review,
+                        review(&path, &repo.files)? == repo.review,
                         "{} changed since review; save and review again",
                         repo.repo
                     );
-                    let branch = text(&path, &["symbolic-ref", "--short", "HEAD"])?;
+                    let branch = git.branch()?;
                     ensure!(
                         branch == repo.source_branch || (g.started && branch == repo.branch),
                         "checked-out branch changed since review"
                     );
                     ensure!(
-                        branch == repo.branch
-                            || run(
-                                &path,
-                                &[
-                                    "show-ref",
-                                    "--verify",
-                                    &format!("refs/heads/{}", repo.branch)
-                                ]
-                            )
-                            .is_err(),
+                        branch == repo.branch || git.branch_tip(&repo.branch)?.is_none(),
                         "target branch already exists; select it manually and review again"
                     );
                 }
@@ -112,7 +93,7 @@ impl Application {
             }
         }
         if phase == "pr" || phase == "links" {
-            self.git_host.execute(&e.root, &["auth", "status"])?;
+            self.git_host.authenticate(&e.root)?;
         }
         g.started = true;
         self.save_group(id, &mut g)?;
@@ -134,107 +115,73 @@ impl Application {
             let result = (|| -> Result<()> {
                 let repo = &mut g.repos[index];
                 let path = self.git_path(&repo.repo)?;
+                let git = Repository::new(&path);
                 match phase {
                     "commit" if repo.commit.is_empty() => {
                         // A unique trailer permits reconciliation after commit succeeded but
                         // before its result reached SQLite. Never retry a mismatched HEAD.
                         let marker = format!("Locodev-Group: {id}/{}", repo.repo);
-                        let current = text(&path, &["rev-parse", "HEAD"])?;
+                        let current = git.head()?;
                         if current != repo.head {
                             ensure!(
-                                text(&path, &["rev-parse", "HEAD^"])? == repo.head
-                                    && text(&path, &["show", "-s", "--format=%B", "HEAD"])?
+                                git.head_parent()? == repo.head
+                                    && git.head_message()?
                                         == format!("{}\n\n{marker}", repo.message.trim_end()),
                                 "HEAD changed; manual reconciliation required"
                             );
                             ensure!(
-                                text(&path, &["rev-parse", "HEAD^{tree}"])? == repo.tree,
+                                git.head_tree()? == repo.tree,
                                 "commit tree differs from reviewed selection; manual reconciliation required"
                             );
                             ensure!(
-                                text(&path, &["symbolic-ref", "--short", "HEAD"])? == repo.branch,
+                                git.branch()? == repo.branch,
                                 "branch changed; reconcile manually"
                             );
                             repo.commit = current;
                             return Ok(());
                         }
                         ensure!(
-                            review(&path, repo)? == repo.review,
+                            review(&path, &repo.files)? == repo.review,
                             "{} changed since review; save and review again",
                             repo.repo
                         );
-                        let current_branch = text(&path, &["symbolic-ref", "--short", "HEAD"])?;
+                        let current_branch = git.branch()?;
                         if current_branch != repo.branch {
-                            run(&path, &["switch", "-c", &repo.branch])?;
+                            git.create_branch(&repo.branch)?;
                         }
                         if repo.files.is_empty() {
                             ensure!(
-                                text(&path, &["rev-parse", "HEAD^{tree}"])? == repo.tree,
+                                git.head_tree()? == repo.tree,
                                 "commit tree differs from reviewed selection; manual reconciliation required"
                             );
                             ensure!(
-                                text(&path, &["symbolic-ref", "--short", "HEAD"])? == repo.branch,
+                                git.branch()? == repo.branch,
                                 "branch changed; reconcile manually"
                             );
                             repo.commit = current;
                             return Ok(());
                         }
-                        // Persist branch creation separately by accepting the reviewed HEAD
-                        // on the target branch, without changing the reviewed tree/index.
-                        let mut message = tempfile::NamedTempFile::new()?;
-                        use std::io::Write;
-                        write!(message, "{}\n\n{marker}\n", repo.message.trim_end())?;
-                        let file = message.path().to_str().context("non-UTF8 temporary path")?;
-                        let mut args = vec!["commit", "--only", "--file", file, "--"];
-                        args.extend(repo.files.iter().map(String::as_str));
-                        run(&path, &args)?;
+                        git.commit_files(
+                            &repo.files,
+                            &format!("{}\n\n{marker}\n", repo.message.trim_end()),
+                        )?;
                         ensure!(
-                            text(&path, &["rev-parse", "HEAD^{tree}"])? == repo.tree,
+                            git.head_tree()? == repo.tree,
                             "commit hook changed reviewed tree; reconcile manually"
                         );
-                        repo.commit = text(&path, &["rev-parse", "HEAD"])?;
+                        repo.commit = git.head()?;
                     }
                     "push" if !repo.pushed => {
                         ensure!(
-                            text(
-                                &path,
-                                &["rev-parse", &format!("refs/heads/{}", repo.branch)]
-                            )? == repo.commit,
+                            git.branch_tip(&repo.branch)?.as_deref() == Some(&repo.commit),
                             "local branch moved; prepare another group"
                         );
-                        let target = format!("refs/heads/{}", repo.branch);
-                        let remote = text(&path, &["ls-remote", "--heads", &repo.remote, &target])?;
-                        if remote.split_whitespace().next() != Some(&repo.commit) {
-                            run(
-                                &path,
-                                &[
-                                    "push",
-                                    "--",
-                                    &repo.remote,
-                                    &format!("{}:{target}", repo.commit),
-                                ],
-                            )?;
+                        if git.remote_tip(&repo.remote, &repo.branch)?.as_deref()
+                            != Some(&repo.commit)
+                        {
+                            git.push_commit(&repo.remote, &repo.branch, &repo.commit)?;
                         }
-                        run(
-                            &path,
-                            &[
-                                "config",
-                                "--local",
-                                "--replace-all",
-                                &format!("branch.{}.remote", repo.branch),
-                                &repo.remote,
-                            ],
-                        )?;
-                        run(
-                            &path,
-                            &[
-                                "config",
-                                "--local",
-                                "--replace-all",
-                                &format!("branch.{}.merge", repo.branch),
-                                &target,
-                            ],
-                        )?;
+                        git.set_upstream(&repo.remote, &repo.branch)?;
                         repo.pushed = true;
                     }
                     "pr" => self.submit_pr(id, repo, &dependency_links?.join("\n"))?,
@@ -272,22 +219,9 @@ impl Application {
                 }
                 let result = (|| -> Result<()> {
                     let path = self.git_path(&repo.repo)?;
-                    let original = self.git_host.execute(
-                        &path,
-                        &["pr", "view", &repo.pr, "--json", "body", "--jq", ".body"],
-                    )?;
+                    let original = self.git_host.read_body(&path, &repo.pr)?;
                     let next = links(&original, id, &siblings)?;
-                    let body = body_file(&next)?;
-                    self.git_host.execute(
-                        &path,
-                        &[
-                            "pr",
-                            "edit",
-                            &repo.pr,
-                            "--body-file",
-                            body.path().to_str().context("temporary path")?,
-                        ],
-                    )?;
+                    self.git_host.update_body(&path, &repo.pr, &next)?;
                     repo.linked = true;
                     Ok(())
                 })();

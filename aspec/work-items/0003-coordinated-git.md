@@ -39,6 +39,18 @@ Grouped effects use the existing runtime plan rather than editable document orde
 
 The failed macOS push job (`141030493627`) reported `cancellation_before_launch_has_no_effects`: immediate `down` could still find the environment lock busy. Environment lock guards now explicitly unlock before closing, so a descriptor duplicated by a concurrent fork cannot extend ownership after supervisor cleanup. A deterministic duplicate-descriptor regression covers this lifetime, without adding sleeps or weakening the lifecycle assertion. Follow-up validation: `make check` (78 tests), workspace build, Git editor/worker smoke and `git diff --check` pass on Linux.
 
+## Architecture boundary review
+
+The Git implementation was audited against the grand architecture and refactored without changing CLI grammar, request fingerprints or schema-4 documents:
+
+- Shared Group/Repo records and persistence serialization moved to `lcd-store/groups`.
+- Pure subset/dependency traversal moved to `lcd-plan/subset`; its tests use nonexistent paths and commands without executing anything.
+- Git command construction, selection evidence, temporary indexes and commit files moved behind `lcd-engine/git::Repository` and the Git evidence functions. Auth/discovery/create/body operations use the typed `lcd-engine/gh::GitHost` interface; the raw executable boundary remains separately fakeable.
+- Generic detach/handoff/reaping moved to `lcd-engine/detached`. Binary wiring builds the internal worker invocation and injects concrete adapters. Application-owned acceptance policy consumes a narrow worker handle and typed durable state.
+- Group ordering, reviewed-state comparisons, mutation compatibility, reconciliation, draft defaults, dependency blocking and owned-link policy remain in `lcd-app`. Frontends collect/edit input and render results; no retry or recovery policy moved into either frontend.
+
+The existing local-origin, fake-gh, lost-response, dependency-order and terminal regressions verify the refactor. New tests cover typed store round trips/corruption and durable worker acceptance; adapter injection is retained through reconnect, variant selection and apply. Validation: `make check` (80 tests), workspace build, Git/editor and terminal smoke tests, and `git diff --check` pass on Linux. Cargo metadata confirms only downward workspace dependencies; `lcd-plan` depends only on `lcd-profile`, and `lcd-store` has no dependency on other workspace crates.
+
 ## Historical baseline and implementation plan
 
 The sections below preserve the original baseline and checkpoints; the completion evidence above supersedes their planned-status wording.

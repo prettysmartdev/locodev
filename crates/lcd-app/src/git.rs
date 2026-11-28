@@ -1,15 +1,28 @@
 //! Shared coordinated-Git policy. Frontends only author documents and render results.
 use crate::*;
-use lcd_engine::git::{run, text};
-mod model;
-pub use model::{Group, Repo};
-mod mechanisms;
+pub use lcd_engine::gh::GitHost;
+use lcd_engine::git::{Repository, review, selected_tree};
+pub use lcd_store::groups::{Group, Repo};
+mod policy;
 mod submission;
 mod worker;
-use mechanisms::*;
-pub use mechanisms::{GitHost, SystemGitHost};
+use policy::*;
 use std::collections::BTreeSet;
-use submission::submission_order;
+fn submission_order(
+    profile: &lcd_profile::Profile,
+    variant: &str,
+    group: &Group,
+) -> Result<Vec<(usize, Vec<usize>)>> {
+    lcd_plan::subset_order(
+        profile,
+        variant,
+        &group
+            .repos
+            .iter()
+            .map(|r| r.repo.as_str())
+            .collect::<Vec<_>>(),
+    )
+}
 
 impl Application {
     pub fn git_draft(&self, id: &str) -> Result<String> {
@@ -40,22 +53,40 @@ impl Application {
         Ok(e.root.join(&e.profile.repos[name].path).canonicalize()?)
     }
     fn group(&self, id: &str) -> Result<Group> {
-        let (revision, document) = self
-            .git_db()?
-            .git_group(&self.context.engine().key, id)?
-            .context("unknown Git group; use git prepare")?;
-        let mut g: Group = toml::from_str(&document)?;
-        g.revision = revision;
-        Ok(g)
+        self.git_db()?
+            .load_group(&self.context.engine().key, id)?
+            .context("unknown Git group; use git prepare")
     }
     fn save_group(&self, id: &str, g: &mut Group) -> Result<()> {
-        g.revision = self.git_db()?.save_git_group(
-            &self.context.engine().key,
-            id,
-            g.revision,
-            &toml::to_string(g)?,
-        )?;
-        Ok(())
+        Ok(self
+            .git_db()?
+            .save_group(&self.context.engine().key, id, g)?)
+    }
+    fn await_git_acceptance(
+        &self,
+        id: &str,
+        phase: &str,
+        revision: i64,
+        worker: &mut dyn GitWorkerHandle,
+    ) -> Result<()> {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = self.group(id)?;
+            if state.revision > revision && state.phase.starts_with(&format!("{phase} ")) {
+                return Ok(());
+            }
+            if let Some(status) = worker.exited()? {
+                anyhow::bail!(
+                    "Git worker exited before acceptance ({status}); inspect data/git-worker.log and show the group before retry"
+                );
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Git worker acceptance uncertain; show the group and inspect data/git-worker.log before retry"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     pub(crate) fn git_command(&self, action: &str, id: &str, input: &str) -> Result<String> {
         ensure!(
@@ -70,7 +101,7 @@ impl Application {
             "prepare" => {
                 ensure!(
                     self.git_db()?
-                        .git_group(&self.context.engine().key, id)?
+                        .load_group(&self.context.engine().key, id)?
                         .is_none(),
                     "group already exists; use show/edit"
                 );
@@ -85,22 +116,16 @@ impl Application {
                 };
                 for step in lcd_plan::plan(&e.profile, &e.variant)? {
                     let path = self.git_path(&step.repo)?;
-                    run(&path, &["check-ref-format", "--branch", input])?;
-                    let head = text(&path, &["rev-parse", "HEAD"])?;
-                    let origin = text(&path, &["remote", "get-url", "origin"])?;
+                    let git = Repository::new(&path);
+                    git.check_branch(input)?;
+                    let head = git.head()?;
+                    let origin = git.origin("origin")?;
                     validate_origin(&origin)?;
-                    let base = text(
-                        &path,
-                        &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-                    )
-                    .unwrap_or_default()
-                    .strip_prefix("origin/")
-                    .unwrap_or("")
-                    .to_string();
+                    let base = git.default_base("origin").unwrap_or_default();
                     g.repos.push(Repo {
                         repo: step.repo,
                         path: path.clone(),
-                        source_branch: text(&path, &["symbolic-ref", "--short", "HEAD"])?,
+                        source_branch: git.branch()?,
                         branch: input.into(),
                         remote: "origin".into(),
                         base,
@@ -126,21 +151,11 @@ impl Application {
             "show" => Ok(toml::to_string_pretty(&self.group(id)?)?),
             "inspect" => {
                 let path = self.git_path(id)?;
-                let status = run(
-                    &path,
-                    &[
-                        "status",
-                        "--porcelain=v2",
-                        "--branch",
-                        "-z",
-                        "--untracked-files=all",
-                    ],
-                )?;
+                let status = Repository::new(&path).status()?;
                 Ok(format!(
                     "{}\n",
                     status
-                        .split(|b| *b == 0)
-                        .filter(|r| !r.is_empty())
+                        .iter()
                         .map(|r| format!("{:?}", String::from_utf8_lossy(r)))
                         .collect::<Vec<_>>()
                         .join("\n")
@@ -183,25 +198,23 @@ impl Application {
                         "outcomes are worker-owned"
                     );
                     let path = self.git_path(&repo.repo)?;
+                    let git = Repository::new(&path);
                     ensure!(path == before.path, "repository path changed since prepare");
                     repo.path = path.clone();
-                    repo.source_branch = text(&path, &["symbolic-ref", "--short", "HEAD"])?;
+                    repo.source_branch = git.branch()?;
                     if repo.branch.is_empty() {
                         repo.branch = next.branch.clone();
                     }
                     validate(&path, repo)?;
-                    repo.origin = text(&path, &["remote", "get-url", &repo.remote])?;
+                    repo.origin = git.origin(&repo.remote)?;
                     validate_origin(&repo.origin)?;
                     ensure!(
-                        text(
-                            &path,
-                            &["remote", "get-url", "--push", "--all", &repo.remote]
-                        )? == repo.origin,
+                        git.push_origins(&repo.remote)? == repo.origin,
                         "multiple or distinct push URLs are unsupported; configure one reviewed destination"
                     );
-                    repo.head = text(&path, &["rev-parse", "HEAD"])?;
-                    repo.review = review(&path, repo)?;
-                    repo.tree = selected_tree(&path, repo)?;
+                    repo.head = git.head()?;
+                    repo.review = review(&path, &repo.files)?;
+                    repo.tree = selected_tree(&path, &repo.files)?;
                     repo.error.clear();
                 }
                 self.save_group(id, &mut next)?;
@@ -222,8 +235,10 @@ impl Application {
                     group.revision == revision,
                     "group changed; show and review current revision"
                 );
-                self.process
+                let mut worker = self
+                    .process
                     .launch_git(&self.context, id, action, revision)?;
+                self.await_git_acceptance(id, action, revision, worker.as_mut())?;
                 Ok(format!(
                     "Git worker accepted {action} for {id}; git show {id} reports durable progress. Reobserve before resume.\n"
                 ))

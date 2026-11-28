@@ -1,5 +1,6 @@
 #[cfg(not(unix))]
 compile_error!("lcd currently supports macOS and Linux");
+mod adapters;
 mod cli;
 mod tui;
 use anyhow::{Context, Result, bail, ensure};
@@ -153,8 +154,13 @@ fn entry() -> Result<()> {
             revision,
         }) = args.command
         {
-            return Application::new(context, Arc::new(System), Arc::new(System))
-                .git_worker(&group, &phase, revision);
+            return Application::new(
+                context,
+                Arc::new(adapters::Processes),
+                Arc::new(System),
+                Arc::new(lcd_engine::gh::SystemGitHost),
+            )
+            .git_worker(&group, &phase, revision);
         }
         return supervise(context.engine());
     }
@@ -165,7 +171,12 @@ fn entry() -> Result<()> {
         let path = select_profile(&args, &home, &cwd)?;
         EnvironmentContext::connect(&path, &cwd, home, args.variant.as_deref())?
     };
-    let app = Application::new(context, Arc::new(System), Arc::new(System));
+    let app = Application::new(
+        context,
+        Arc::new(adapters::Processes),
+        Arc::new(System),
+        Arc::new(lcd_engine::gh::SystemGitHost),
+    );
     match args.command.unwrap_or(Action::Tui) {
         Action::Git {
             action,
