@@ -9,7 +9,7 @@ struct Snapshot {
     source: String,
 }
 impl Engine {
-    pub(crate) fn save_generation(&self) -> Result<()> {
+    pub fn save_generation(&self) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         let snapshot = Snapshot {
             profile_path: self.profile_path.clone(),
@@ -21,7 +21,7 @@ impl Engine {
             .home
             .join("data")
             .join(format!("{}.generation.toml", self.key));
-        let temporary = path.with_extension("tmp");
+        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
         let mut file = OpenOptions::new()
             .write(true)
             .create(true)

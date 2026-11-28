@@ -17,10 +17,10 @@
 
 ## Get started
 
-From a checkout of this repository with Rust installed:
+From a checkout of this repository (the helper installs the pinned Rust toolchain if needed):
 
 ```sh
-cargo install --path crates/lcd --locked
+./scripts/cargo install --path crates/lcd --locked
 mkdir -p ~/.locodev
 cp examples/fullstack.toml ~/.locodev/fullstack.toml
 ```

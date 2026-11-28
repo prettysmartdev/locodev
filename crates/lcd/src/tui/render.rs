@@ -103,7 +103,8 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 Paragraph::new(crate::safe_text(&visible))
                     .scroll((top as u16, 0))
                     .block(Block::bordered().title(format!(
-                        "Git {group}: Ctrl+S review · Esc close · draft saved"
+                        "Git {group}: Ctrl+S review · Esc close · draft {}",
+                        s.draft_status
                     ))),
                 area,
             );

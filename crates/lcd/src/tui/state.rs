@@ -19,6 +19,7 @@ pub enum Modal {
     },
 }
 pub struct State {
+    pub draft_status: String,
     pub view: Option<View>,
     pub selected: String,
     pub pane: usize,
@@ -38,6 +39,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            draft_status: "saved".into(),
             view: None,
             selected: String::new(),
             pane: 1,

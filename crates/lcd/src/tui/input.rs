@@ -6,6 +6,7 @@ pub(super) fn handle(
     s: &mut State,
     app: &Application,
     done_tx: &mpsc::Sender<Finished>,
+    drafts: &drafts::Drafts,
 ) -> Option<Command> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let mut action = None;
@@ -20,9 +21,16 @@ pub(super) fn handle(
                 mut text,
                 mut cursor,
             } => {
+                let before = text.clone();
                 match key.code {
                     KeyCode::Esc => return None,
                     KeyCode::Char('s') if ctrl => {
+                        drafts.save(app, &group, &text);
+                        s.modal = Modal::GitEditor {
+                            group: group.clone(),
+                            text: text.clone(),
+                            cursor,
+                        };
                         return Some(Command::Git {
                             action: "save".into(),
                             group,
@@ -41,7 +49,7 @@ pub(super) fn handle(
                     }
                     KeyCode::Home => cursor = 0,
                     KeyCode::End => cursor = text.len(),
-                    KeyCode::Enter => {
+                    KeyCode::Enter if text.len() < 1024 * 1024 => {
                         text.insert(cursor, '\n');
                         cursor += 1;
                     }
@@ -56,8 +64,8 @@ pub(super) fn handle(
                     }
                     _ => {}
                 }
-                if let Err(error) = app.save_git_draft(&group, &text) {
-                    s.output.append(&format!("draft save failed: {error}\n"));
+                if text != before {
+                    drafts.save(app, &group, &text);
                 }
                 s.modal = Modal::GitEditor {
                     group,
@@ -81,7 +89,7 @@ pub(super) fn handle(
                     }
                     KeyCode::Enter => {
                         let name = names[index];
-                        if s.busy() && name != "down" {
+                        if s.busy() && name != "down" && name != "cancel" {
                             s.output
                                 .append("Busy; Ctrl+D remains available to cancel/down.\n");
                         } else {
@@ -117,16 +125,14 @@ pub(super) fn handle(
                     } else {
                         fields.push(text);
                         if name == "git" && fields.len() == 2 && fields[0] == "edit" {
-                            match app.git_draft(&fields[1]) {
-                                Ok(text) => {
-                                    s.modal = Modal::GitEditor {
-                                        group: fields[1].clone(),
-                                        cursor: 0,
-                                        text,
-                                    }
-                                }
-                                Err(error) => s.output.append(&format!("{error}\n")),
-                            }
+                            let app = app.clone();
+                            let tx = done_tx.clone();
+                            let group = fields[1].clone();
+                            s.active.insert(0, "load draft".into());
+                            thread::spawn(move || {
+                                let text = app.git_draft(&group).map_err(|e| e.to_string());
+                                let _ = tx.send(Finished::Draft { group, text });
+                            });
                             return None;
                         }
                         if (name == "open" && fields.len() < 2)
@@ -224,7 +230,7 @@ pub(super) fn handle(
 }
 fn choose(name: &str, s: &mut State) -> Option<Command> {
     match name {
-        "git" | "variant" | "open" | "logs" => {
+        "git" | "variant" | "open" | "logs" | "cancel" => {
             s.modal = Modal::Input {
                 action: name.into(),
                 fields: vec![],

@@ -1,6 +1,6 @@
 //! Control remains independent of the lifecycle worker and its finite-command budgets.
-use crate::*;
-impl Engine {
+use super::*;
+impl Runtime {
     pub(crate) fn control(&self, cancelled: Arc<AtomicBool>) -> Result<()> {
         let lock = self.lock()?;
         self.check_paths()?;
@@ -43,7 +43,11 @@ impl Engine {
                                     continue;
                                 }
                                 cancelled.store(true, Ordering::Relaxed);
-                                downs.push(stream);
+                                if downs.len() < 64 {
+                                    downs.push(stream);
+                                } else {
+                                    let _ = stream.write_all(b"ERROR: shutdown observer capacity reached; inspect status\n");
+                                }
                                 continue;
                             }
                             "ready" => state.clone(),
@@ -100,11 +104,9 @@ impl Engine {
                 }
                 thread::sleep(Duration::from_millis(5));
             }
-            worker.join().unwrap_or_else(|_| {
-                Err(anyhow::anyhow!(
-                    "lifecycle worker panicked; ownership uncertain"
-                ))
-            })
+            worker
+                .join()
+                .unwrap_or_else(|_| Err(OwnershipLost::error("lifecycle worker panicked")))
         });
         // An unexpected service exit can have escaped descendants. Retain fences on failure.
         if result.is_err() && self.active_operation.load(Ordering::Relaxed) > 0 {
@@ -116,11 +118,10 @@ impl Engine {
                 )
             });
         }
-        let clean = result.as_ref().err().is_none_or(|e| {
-            !format!("{e:#}").contains("exited")
-                && !format!("{e:#}").contains("panicked")
-                && !format!("{e:#}").contains("ownership unknown")
-        });
+        let clean = result
+            .as_ref()
+            .err()
+            .is_none_or(|e| !e.is::<OwnershipLost>());
         let released = if clean { leases.release() } else { Ok(()) };
         let recorded = self.record(
             "*",
@@ -144,7 +145,7 @@ impl Engine {
             let _ = stream.write_all(response.as_bytes());
         }
         released?;
-        if cancelled.load(Ordering::Relaxed) {
+        if cancelled.load(Ordering::Relaxed) && clean {
             return Ok(());
         }
         recorded?;

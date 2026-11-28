@@ -9,10 +9,10 @@ type Stamp = (u64, u64, i64, i64, i64, i64);
 type Snapshot = BTreeMap<PathBuf, Stamp>;
 const ENTRY_LIMIT: usize = 10_000;
 const DEPTH_LIMIT: usize = 64;
-pub(crate) const INTERVAL: Duration = Duration::from_millis(100);
+pub const INTERVAL: Duration = Duration::from_millis(100);
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
-pub(crate) trait Watcher {
+pub trait Watcher {
     fn scan(&self) -> Result<BTreeMap<String, Snapshot>>;
 }
 impl Watcher for Engine {
@@ -120,24 +120,20 @@ fn scan_path(
     }
     Ok(())
 }
-pub(crate) struct Changes {
+pub struct Changes {
     previous: BTreeMap<String, Snapshot>,
     pending: BTreeSet<String>,
     last_change: Option<Duration>,
 }
 impl Changes {
-    pub(crate) fn new(previous: BTreeMap<String, Snapshot>) -> Self {
+    pub fn new(previous: BTreeMap<String, Snapshot>) -> Self {
         Self {
             previous,
             pending: BTreeSet::new(),
             last_change: None,
         }
     }
-    pub(crate) fn observe(
-        &mut self,
-        next: BTreeMap<String, Snapshot>,
-        now: Duration,
-    ) -> BTreeSet<String> {
+    pub fn observe(&mut self, next: BTreeMap<String, Snapshot>, now: Duration) -> BTreeSet<String> {
         let changed: BTreeSet<_> = next
             .keys()
             .chain(self.previous.keys())

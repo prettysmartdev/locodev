@@ -3,15 +3,37 @@ use super::*;
 impl Application {
     pub(super) fn submit_pr(&self, id: &str, repo: &mut Repo, dependencies: &str) -> Result<()> {
         let path = self.git_path(&repo.repo)?;
+        let marker = format!("<!-- locodev-submission:{id}/{} -->", repo.repo);
         if repo.pr.is_empty() {
-            let urls = self
-                .git_host
-                .find_prs(&path, &repo.origin, &repo.branch, &repo.base)?;
+            let candidates =
+                self.git_host
+                    .find_prs(&path, &repo.origin, &repo.branch, &repo.base)?;
+            let owned: Vec<_> = candidates
+                .iter()
+                .filter(|p| p.body.contains(&marker) && p.head_ref_oid == repo.commit)
+                .collect();
+            ensure!(
+                owned.len() <= 1,
+                "multiple PRs belong to this submission; reconcile manually"
+            );
+            let urls: Vec<_> = if owned.is_empty() {
+                candidates
+                    .iter()
+                    .filter(|p| p.state == lcd_engine::gh::PullRequestState::Open)
+                    .collect()
+            } else {
+                owned
+            };
             ensure!(
                 urls.len() <= 1,
                 "multiple PRs match this head/base; reconcile manually"
             );
-            if let Some(url) = urls.first() {
+            if let Some(pr) = urls.first() {
+                ensure!(
+                    pr.head_ref_oid == repo.commit,
+                    "existing PR head differs from reviewed commit; reconcile manually"
+                );
+                let url = &pr.url;
                 ensure!(valid_url(url), "unexpected PR URL; reobserve before retry");
                 repo.pr = url.clone();
             } else {
@@ -22,6 +44,7 @@ impl Application {
                 } else {
                     links(&repo.body, id, dependencies)?
                 };
+                let authored = format!("{authored}\n\n{marker}");
                 let url = self.git_host.create_pr(
                     &path,
                     lcd_engine::gh::PullRequestDraft {

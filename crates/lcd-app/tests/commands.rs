@@ -10,6 +10,27 @@ struct Fake {
     browser_fails: bool,
 }
 impl ProcessAdapter for Fake {
+    fn launch_task(
+        &self,
+        context: &EnvironmentContext,
+        action: &str,
+        id: i64,
+    ) -> Result<Box<dyn lcd_app::GitWorkerHandle>> {
+        struct Done;
+        impl lcd_app::GitWorkerHandle for Done {
+            fn exited(&mut self) -> Result<Option<String>> {
+                Ok(Some("done".into()))
+            }
+        }
+        context.engine().action(action, |_| {})?;
+        Store::open(&context.engine().home.join("data/db.sqlite"))?.finish(
+            &context.engine().key,
+            id,
+            Outcome::Completed,
+        )?;
+        Ok(Box::new(Done))
+    }
+
     fn launch(&self, c: &EnvironmentContext) -> Result<()> {
         self.calls.lock().unwrap().push("launch".into());
         let mut db = Store::open(&c.engine().home.join("data/db.sqlite"))?;

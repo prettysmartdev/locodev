@@ -1,11 +1,36 @@
 use super::*;
 impl Application {
+    pub fn git_worker_owned(&self, id: &str, phase: &str, revision: i64) -> Result<()> {
+        let operation = self
+            .context
+            .engine()
+            .operation
+            .context("missing durable operation")?;
+        let result = self.owned_task(operation, || self.git_worker(id, phase, revision));
+        let e = self.context.engine();
+        Store::open(&e.home.join("data/db.sqlite"))?.finish(
+            &e.key,
+            operation,
+            if result.is_ok() {
+                Outcome::Completed
+            } else {
+                Outcome::Failed
+            },
+        )?;
+        result
+    }
+
     /// Detached process entry point; outcomes are persisted after each effect.
     pub fn git_worker(&self, id: &str, phase: &str, revision: i64) -> Result<()> {
         let e = self.context.engine();
-        let leases = e.git_leases()?;
-        leases.protect_children()?;
         let mut g = self.group(id)?;
+        ensure!(
+            g.generation == self.context.generation().id,
+            "group generation changed or legacy identity unknown; prepare a new reviewed group"
+        );
+        let leases =
+            e.git_leases_for(&g.repos.iter().map(|r| r.repo.clone()).collect::<Vec<_>>())?;
+        leases.protect_children()?;
         ensure!(
             g.revision == revision,
             "group changed before worker acquired ownership"

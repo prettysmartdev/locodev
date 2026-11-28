@@ -1,11 +1,14 @@
-//! Shared application policy; terminal adapters translate requests and render results.
+mod evidence;
+pub mod runtime;
+mod tasks;
+// Shared application policy; terminal adapters translate requests and render results.
 mod adapters;
 mod commands;
 mod context;
 mod git;
 pub use git::{GitHost, Group as GitGroup};
 mod view;
-pub use adapters::System;
+pub use adapters::{System, await_start};
 use anyhow::{Context, Result, ensure};
 pub use commands::{CATALOGUE, Command, CommandInfo};
 pub use context::EnvironmentContext;
@@ -24,6 +27,14 @@ pub trait GitWorkerHandle: Send {
     fn exited(&mut self) -> Result<Option<String>>;
 }
 pub trait ProcessAdapter: Send + Sync {
+    fn launch_task(
+        &self,
+        _context: &EnvironmentContext,
+        _action: &str,
+        _id: i64,
+    ) -> Result<Box<dyn GitWorkerHandle>> {
+        anyhow::bail!("finite worker unavailable")
+    }
     fn launch_git(
         &self,
         _context: &EnvironmentContext,
@@ -179,6 +190,7 @@ impl Application {
         let durable = matches!(
             command,
             Command::Git { .. }
+                | Command::Cancel { .. }
                 | Command::Apply { .. }
                 | Command::Up
                 | Command::Down
@@ -194,11 +206,21 @@ impl Application {
         if durable {
             let started = (|| -> Result<_> {
                 let mut db = Store::open(&engine.home.join("data/db.sqlite"))?;
-                let (id, previous) = db.begin_request(
+                let desired = match command {
+                    Command::Up => Some(lcd_store::DesiredState::Running {
+                        generation: self.context.generation().id.clone(),
+                    }),
+                    Command::Down => Some(lcd_store::DesiredState::Stopped {
+                        generation: self.context.generation().id.clone(),
+                    }),
+                    _ => None,
+                };
+                let (id, previous) = db.begin_transition(
                     self.context.generation(),
                     command.name(),
                     Some(&request_id),
                     &command.request_fingerprint(),
+                    desired,
                 )?;
                 Ok((db, id, previous))
             })();
@@ -254,22 +276,35 @@ impl Application {
                 progress(Progress::Message { operation, text });
             }
         });
-        let mut outcome = if result.is_ok() {
+        let asynchronous = matches!(&command, Command::Git { action, .. } if ["commit", "push", "pr", "links"].contains(&action.as_str()));
+        let mut outcome = if asynchronous {
+            Outcome::Uncertain
+        } else if result.is_ok() {
             Outcome::Completed
-        } else if matches!(command, Command::Up | Command::Down) {
+        } else if matches!(
+            command,
+            Command::Up
+                | Command::Down
+                | Command::Pull
+                | Command::Test
+                | Command::Doctor
+                | Command::Probe
+        ) {
             Outcome::Uncertain
         } else {
             Outcome::Failed
         };
         if let (Some(db), Some(id)) = (&mut store, operation) {
-            if matches!(command, Command::Up)
-                && let Ok(snapshot) = db.snapshot(&engine.key)
+            if matches!(
+                command,
+                Command::Up | Command::Pull | Command::Test | Command::Doctor | Command::Probe
+            ) && let Ok(snapshot) = db.snapshot(&engine.key)
                 && let Some(saved) = snapshot.operations.iter().find(|o| o.id == id)
                 && saved.outcome != Outcome::Uncertain
             {
                 outcome = saved.outcome;
             }
-            if let Err(error) = db.finish(&engine.key, id, outcome) {
+            if !asynchronous && let Err(error) = db.finish(&engine.key, id, outcome) {
                 return Err(ApplicationError {
                     request_id: request_id.clone(),
                     operation,
@@ -322,7 +357,7 @@ impl Application {
                 action,
                 group,
                 input,
-            } => self.git_command(action, group, input)?,
+            } => self.git_command_operation(action, group, input, operation)?,
             Command::Preview | Command::Apply { .. } => {
                 let desired = self.context.proposed()?;
                 desired.engine().check_paths()?;
@@ -362,6 +397,7 @@ impl Application {
                 e.request("status")?
             }
             Command::Down => e.down()?,
+            Command::Cancel { operation } => self.cancel_operation(*operation)?,
             Command::Status => {
                 let mut text = self.view()?.text();
                 match self.snapshot() {
@@ -377,10 +413,11 @@ impl Application {
                 }
                 text
             }
-            Command::Doctor | Command::Probe | Command::Pull | Command::Test => {
-                e.action(command.name(), progress)?;
-                format!("{} complete\n", command.name())
-            }
+            Command::Doctor | Command::Probe | Command::Pull | Command::Test => self.execute_task(
+                command.name(),
+                operation.context("durable operation missing")?,
+                progress,
+            )?,
             Command::Plan => {
                 let mut text = String::new();
                 for (repo, users) in lcd_plan::presence_requirements(&e.profile, &e.variant)? {

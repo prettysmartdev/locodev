@@ -26,6 +26,10 @@ pub fn execute_env(
     args: &[&str],
     env: &[(&str, &str)],
 ) -> Result<Vec<u8>> {
+    ensure!(
+        !crate::cancellation::cancelled(),
+        "operation cancelled; reobserve before retry"
+    );
     let mut child = Command::new(program)
         .args(args)
         .envs(env.iter().copied())
@@ -90,6 +94,11 @@ pub fn execute_env(
         if unsafe { info.si_pid() } != 0 {
             break Ok(());
         }
+        if crate::cancellation::cancelled() {
+            break Err(anyhow::anyhow!(
+                "operation cancelled; reobserve before retry"
+            ));
+        }
         if Instant::now() >= deadline {
             break Err(anyhow::anyhow!(
                 "{program} timed out; reobserve before retry"
@@ -99,6 +108,16 @@ pub fn execute_env(
     };
     unsafe {
         libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let cleanup_deadline = Instant::now() + Duration::from_secs(2);
+    while crate::ownership::exited(&child)?.is_none() {
+        ensure!(
+            Instant::now() < cleanup_deadline,
+            crate::ownership::OwnershipLost::error(
+                "Git cleanup deadline exceeded; inherited mutation leases remain held by surviving children"
+            )
+        );
+        thread::sleep(Duration::from_millis(10));
     }
     let status = child.wait()?;
     result?;
