@@ -139,3 +139,93 @@ impl Command {
         })
     }
 }
+
+impl Command {
+    /// Stable, versioned identity without persisting authored text or argument values.
+    /// Length framing distinguishes arbitrary UTF-8 (including separators and NULs).
+    pub(crate) fn request_fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(b"lcd-request-v1");
+        let mut field = |value: &str| {
+            digest.update((value.len() as u64).to_be_bytes());
+            digest.update(value.as_bytes());
+        };
+        field(self.name());
+        match self {
+            Self::Apply { generation } => field(generation),
+            Self::Open { repo, name } => {
+                field(repo);
+                field(name);
+            }
+            Self::Logs { repo } => {
+                field(if repo.is_some() { "some" } else { "none" });
+                if let Some(repo) = repo {
+                    field(repo);
+                }
+            }
+            Self::Validate
+            | Self::Preview
+            | Self::Up
+            | Self::Down
+            | Self::Status
+            | Self::Plan
+            | Self::Doctor
+            | Self::Probe
+            | Self::Pull
+            | Self::Test
+            | Self::Urls => {}
+        }
+        format!("v1:{:x}", digest.finalize())
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn fingerprints_are_unambiguous_and_cover_every_command() {
+        // A persisted v1 fingerprint must remain readable across application upgrades.
+        assert_eq!(
+            Command::Open {
+                repo: "api".into(),
+                name: "web".into()
+            }
+            .request_fingerprint(),
+            "v1:557366b1f8c9f9ed6d8e811a8a17e98e173755f7931235632ad1b30d01ab19f4"
+        );
+        let mut identities = std::collections::BTreeSet::new();
+        for info in CATALOGUE {
+            let args = match info.name {
+                "open" => vec!["api".into(), "web".into()],
+                "apply" => vec!["review".into()],
+                _ => vec![],
+            };
+            let command = Command::from_arguments(info.name, &args).unwrap();
+            assert!(identities.insert(command.request_fingerprint()));
+        }
+        for command in [
+            Command::Open {
+                repo: "a:b".into(),
+                name: "c\n\0".into(),
+            },
+            Command::Open {
+                repo: "a".into(),
+                name: "b:c\n\0".into(),
+            },
+            Command::Open {
+                repo: "web".into(),
+                name: "api".into(),
+            },
+            Command::Logs {
+                repo: Some(String::new()),
+            },
+            Command::Logs {
+                repo: Some("api".into()),
+            },
+        ] {
+            assert!(identities.insert(command.request_fingerprint()));
+        }
+    }
+}
