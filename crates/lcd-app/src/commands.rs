@@ -56,7 +56,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
     },
     CommandInfo {
         name: "logs",
-        arguments: &["repo?", "follow?"],
+        arguments: &["repo?", "follow?", "cursor?", "print-cursor?"],
     },
     CommandInfo {
         name: "urls",

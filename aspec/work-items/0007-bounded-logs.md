@@ -1,7 +1,7 @@
 # Work Item: Task
 
 Title: Bounded logs and typed state observations
-Status: planned
+Status: complete
 Depends on: 0001
 
 ## Summary
@@ -19,7 +19,7 @@ Complete these checkpoints in order within the item; keep each change reviewable
 
 ### Bounded logs, rotation and reconnectable streams
 
-Per-repo logs have no retention limits, and attachment lacks an explicit backpressure/replay contract.
+The pre-0007 baseline had no per-repo retention limits or explicit backpressure/replay contract.
 
 Provide per-repo/per-generation log streams with bounded disk retention, bounded in-memory buffers and explicit cursors. Define rotation, maximum bytes/files and truncation behavior with validated defaults. A slow or disconnected observer cannot block a service pipe or grow memory without bound. Report dropped/expired ranges and allow replay from retained data.
 
@@ -29,7 +29,7 @@ Surface disk-full and read failures without asserting successful durable capture
 
 ### Typed state probes and evidence-based status
 
-Probes currently return raw output. Readiness, process liveness, Git state and toolchain checks are not distinct typed observations.
+The pre-0007 baseline returned raw probe output without distinct readiness, liveness, Git or prerequisite evidence.
 
 Define observations with kind, subject, generation, timestamp, outcome, diagnostic and freshness. Separate readiness, liveness, prerequisite availability and repository/Git state. Model success, failure, timeout, unavailable and stale/unknown explicitly.
 
@@ -63,3 +63,13 @@ Follow the [grand architecture](../architecture/grand-architecture.md). The work
 ## Documentation
 
 Update README/examples and relevant implementation guidance to match shipped behavior. Record verification and remaining acceptance cases here; keep the grand architecture purely about the ideal end state.
+
+## Completion evidence
+
+- Shared bounded segment streams replace direct service-file redirection and finite-command spool files. Defaults are four 256 KiB files per repository/configuration generation; strict profile options may lower those limits. Supervisor diagnostics are bounded too. Private permissions, independent pipe drainers, 32 KiB replay pages, scoped CLI cursor tokens, explicit gaps, storage/read failures and bounded TUI buffers are implemented.
+- Incremental UTF-8 capture removes terminal controls before storage. Invalid bytes become replacement characters; raw binary/control output is deliberately not retained. No observer owns service lifetime or blocks capture.
+- The store exposes typed evidence in transactional snapshots, retaining kind, subject, generation, timestamp, outcome and bounded diagnostic. Readiness, liveness, each prerequisite, presence, finite builds and local Git observations remain distinct. Status applies 30-second freshness and generation matching; probes are explicit, serial and bounded. Missing readiness remains unknown. Structured TOML and exit-status interpretation are strict and documented.
+- Tests cover small retention budgets, rotation/reconnect/gaps, UTF-8 page boundaries, split controls, stalled observers, private permissions, storage failures, malformed/failed/timed-out/unavailable probes, freshness, persisted latest evidence, local dirty/detached/conflicted Git and failed readiness beside a live service. Existing build/presence/cleanup/frontend parity tests remain in the gate.
+- Verification: `make check`, locked workspace build, and `python3 scripts/smoke.py` on Linux. The smoke fixture exercises both terminal sizes, background services, normal detach, frontend crash, reconnection, shutdown and failed startup. No real project services or user data homes were used.
+
+Lifecycle cancellation, lease coordination and orphan recovery remain owned by 0004. Scrolling/search and full terminal layout work remain owned by 0008. Older configuration generations retain separately bounded stream directories; automatic generation garbage collection is not part of log rotation. No outstanding 0007 acceptance case is deferred to those items.

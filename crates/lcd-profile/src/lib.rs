@@ -8,8 +8,24 @@ use std::{
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct LogPolicy {
+    pub segment_bytes: u64,
+    pub files: usize,
+}
+impl Default for LogPolicy {
+    fn default() -> Self {
+        Self {
+            segment_bytes: 262144,
+            files: 4,
+        }
+    }
+}
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Profile {
     pub schema: u32,
+    #[serde(default)]
+    pub logs: LogPolicy,
     pub name: String,
     /// Absolute workspace root, or inferred by matching any repository path suffix.
     pub root: Option<PathBuf>,
@@ -26,6 +42,8 @@ pub struct Repo {
     #[serde(default)]
     pub prerequisites: Vec<Command>,
     pub probe: Option<Command>,
+    #[serde(default)]
+    pub probe_format: ProbeFormat,
     pub pull: Option<Command>,
     pub test: Option<Command>,
     #[serde(default)]
@@ -45,11 +63,20 @@ pub struct Variant {
     pub command: Command,
     pub ready: Option<Command>,
     #[serde(default)]
+    pub ready_format: ProbeFormat,
+    #[serde(default)]
     pub dependencies: BTreeMap<String, String>,
     #[serde(default)]
     pub reload: Reload,
     #[serde(default)]
     pub watch: Vec<PathBuf>,
+}
+#[derive(Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeFormat {
+    #[default]
+    ExitStatus,
+    Structured,
 }
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -93,6 +120,11 @@ impl Profile {
         Ok(p)
     }
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (1024..=262144).contains(&self.logs.segment_bytes)
+                && (1..=4).contains(&self.logs.files),
+            "logs require segment_bytes 1024..262144 and files 1..4"
+        );
         ensure!(
             self.schema == 1,
             "unsupported schema {}; expected 1",
@@ -151,10 +183,18 @@ impl Profile {
             {
                 command.validate()?;
             }
+            ensure!(
+                repo.probe_format == ProbeFormat::ExitStatus || repo.probe.is_some(),
+                "{name}: structured probe_format requires a probe command"
+            );
             validate_urls(&repo.urls)?;
             for (variant_name, variant) in &repo.variants {
                 validate_urls(&variant.urls)?;
                 variant.command.validate()?;
+                ensure!(
+                    variant.ready_format == ProbeFormat::ExitStatus || variant.ready.is_some(),
+                    "{name}:{variant_name}: structured ready_format requires a readiness command"
+                );
                 for build in &variant.build {
                     build
                         .validate()
@@ -313,6 +353,21 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("invalid build command")
+        );
+    }
+    #[test]
+    fn validates_observation_schema_and_retention_limits() {
+        let source = include_str!("../../../examples/fullstack.toml");
+        assert!(
+            Profile::parse(&source.replace("segment_bytes = 262144", "segment_bytes = 0")).is_err()
+        );
+        assert!(Profile::parse(&source.replace("files = 4", "files = 5")).is_err());
+        assert!(
+            Profile::parse(&source.replace(
+                r#"probe_format = "exit_status""#,
+                r#"probe_format = "guess_text""#
+            ))
+            .is_err()
         );
     }
 }

@@ -30,18 +30,13 @@ impl EnvironmentContext {
         let profile = Profile::parse(&source)?;
         lcd_plan::plan(&profile, &variant)?;
         let engine = Engine::new(profile, root, home, path, variant)?;
-        let hash = format!("{}\0{}\0{}", engine.key, engine.variant, source)
-            .bytes()
-            .fold(0xcbf29ce484222325u64, |h, b| {
-                (h ^ b as u64).wrapping_mul(0x100000001b3)
-            });
         let generation = Generation {
-            id: format!("{hash:016x}"),
+            id: engine.generation(),
             environment: engine.key.clone(),
             profile: path.to_string_lossy().into(),
             root: engine.root.to_string_lossy().into(),
             variant: engine.variant.clone(),
-            configuration: format!("fingerprint:{hash:016x}"),
+            configuration: format!("fingerprint:{}", engine.generation()),
         };
         Ok(Self {
             engine,
