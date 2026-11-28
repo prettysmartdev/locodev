@@ -26,3 +26,9 @@ awman exec workflow --dynamic --work-item 0001
 The numbered items included here are planned follow-ups. Review one before executing it. `0000-template.md` is the template, not a task. Static steps inherit the configured agent/model; set preferred models in your own awman config. Runtime choice and credentials remain local/global settings.
 
 Only configuration and source files are bootstrapped here. No agent workflow has been launched, no local credentials have been configured, and image build/auth readiness must be checked on the machine where awman will run.
+
+Before creating commits in a fresh clone or agent environment, run
+`./scripts/setup-git-identity.sh`. This pins the repository to cohix's verified
+Git identity and enables commit/message/push hooks. Run it in each new clone;
+Git does not automatically install versioned hooks. The `Git identity` CI job
+also checks authors, committers and co-author trailers throughout history.
