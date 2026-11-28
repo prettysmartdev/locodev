@@ -6,6 +6,7 @@ use std::{fmt, path::Path, time::Duration};
 pub const RETAIN: i64 = 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
+    RequestConflict,
     Busy,
     Full,
     Corrupt,
@@ -19,6 +20,13 @@ pub struct StoreError {
 }
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.kind == Failure::RequestConflict {
+            return write!(
+                f,
+                "request conflict: {}; inspect the existing operation before using a fresh request ID",
+                self.detail
+            );
+        }
         write!(
             f,
             "state store {:?}: {}; preserve db.sqlite and restore access/free space or restore a backup before retrying",
@@ -137,7 +145,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 2 {
+        if version > 3 {
             return Err(StoreError {
                 kind: Failure::Migration,
                 detail: format!("unsupported schema {version}; use a compatible lcd version"),
@@ -160,29 +168,46 @@ impl Store {
             tx.execute_batch("CREATE TABLE requests (environment TEXT NOT NULL, request TEXT NOT NULL, operation INTEGER NOT NULL, PRIMARY KEY(environment,request)); PRAGMA user_version=2;")?;
             tx.commit()?;
         }
+        if version < 3 {
+            let tx = db.transaction()?;
+            // NULL means legacy identity: its arguments were never recorded.
+            tx.execute_batch(
+                "ALTER TABLE requests ADD COLUMN payload TEXT; PRAGMA user_version=3;",
+            )?;
+            tx.commit()?;
+        }
         db.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self(db))
     }
     pub fn begin(&mut self, g: &Generation, command: &str) -> Result<i64> {
-        Ok(self.begin_request(g, command, None)?.0)
+        Ok(self.begin_request(g, command, None, "")?.0)
     }
-    /// Atomically deduplicate a caller supplied request ID with its operation intent.
+    /// Atomically bind a request ID to its command, generation and versioned payload fingerprint.
+    /// Migrated requests with unknown payloads fail closed; never infer their arguments.
     pub fn begin_request(
         &mut self,
         g: &Generation,
         command: &str,
         request: Option<&str>,
+        payload: &str,
     ) -> Result<(i64, Option<Outcome>)> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some(request) = request {
-            let previous = tx.query_row("SELECT o.id,o.outcome,o.generation,o.command FROM requests r JOIN operations o ON r.operation=o.id WHERE r.environment=?1 AND r.request=?2", params![g.environment,request], |r| Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?;
-            if let Some((id, outcome, generation, action)) = previous {
-                if generation != g.id || action != command {
+            let previous = tx.query_row("SELECT o.id,o.outcome,o.generation,o.command,r.payload FROM requests r JOIN operations o ON r.operation=o.id WHERE r.environment=?1 AND r.request=?2", params![g.environment,request], |r| Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,Option<String>>(4)?))).optional()?;
+            if let Some((id, outcome, generation, action, saved_payload)) = previous {
+                if generation != g.id
+                    || action != command
+                    || saved_payload.as_deref() != Some(payload)
+                {
                     return Err(StoreError {
-                        kind: Failure::Unavailable,
-                        detail: "request ID already belongs to another command/generation".into(),
+                        kind: Failure::RequestConflict,
+                        detail: if saved_payload.is_none() {
+                            "legacy request has no recorded payload; retry identity cannot be verified"
+                        } else {
+                            "request ID already belongs to another command/generation/payload"
+                        }.into(),
                     });
                 }
                 return Ok((id, Some(Outcome::parse(&outcome))));
@@ -219,8 +244,8 @@ impl Store {
         let id = tx.last_insert_rowid();
         if let Some(request) = request {
             tx.execute(
-                "INSERT INTO requests VALUES (?1,?2,?3)",
-                params![g.environment, request, id],
+                "INSERT INTO requests(environment,request,operation,payload) VALUES (?1,?2,?3,?4)",
+                params![g.environment, request, id, payload],
             )?;
         }
         tx.execute(
