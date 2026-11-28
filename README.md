@@ -1,3 +1,9 @@
+<p align="center">
+  <img src="docs/images/locodev_logo.svg" width="500" alt="locodev logo">
+  <br>
+  <a href="https://github.com/prettysmartdev/locodev/actions/workflows/ci.yml"><img src="https://github.com/prettysmartdev/locodev/actions/workflows/ci.yml/badge.svg" alt="CI tests"></a>
+</p>
+
 # locodev
 
 `lcd` runs local development environments spanning connected repositories. Rust CLI + ratatui TUI for macOS and Linux. This is an initial working bootstrap; see the limitations below.

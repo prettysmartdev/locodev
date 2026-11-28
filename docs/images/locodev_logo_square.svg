@@ -1,0 +1,190 @@
+<svg width="100%" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg" xmlns:c2pa="http://c2pa.org/manifest">
+  <defs>
+    <radialGradient id="bgGrad" cx="50%" cy="45%" r="70%">
+      <stop offset="0%" stop-color="#081525"/>
+      <stop offset="100%" stop-color="#040b15"/>
+    </radialGradient>
+    <radialGradient id="glowCenter" cx="50%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#00d4ff" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#00d4ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="hoverGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#00ffea" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#00ffea" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="eyeGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="35%" stop-color="#80ffff"/>
+      <stop offset="100%" stop-color="#00aadd" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ghostGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#00e5ff"/>
+      <stop offset="50%" stop-color="#4060dd"/>
+      <stop offset="100%" stop-color="#00b4d8"/>
+    </linearGradient>
+    <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0a2238"/>
+      <stop offset="100%" stop-color="#061320"/>
+    </linearGradient>
+    <filter id="neonBlur" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="textGlowOuter" x="-25%" y="-120%" width="150%" height="340%">
+      <feGaussianBlur stdDeviation="9" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="textGlowInner" x="-10%" y="-60%" width="120%" height="220%">
+      <feGaussianBlur stdDeviation="3" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <linearGradient id="toolGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffc061"/>
+      <stop offset="100%" stop-color="#ff8a1f"/>
+    </linearGradient>
+    <linearGradient id="tentGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4060dd"/>
+      <stop offset="100%" stop-color="#00e5ff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="600" height="600" fill="url(#bgGrad)"/>
+
+  <!-- Blueprint grid -->
+  <g stroke="#1e4d78" stroke-width="0.6" opacity="0.6">
+    <line x1="0" y1="62" x2="600" y2="62"/>
+    <line x1="0" y1="124" x2="600" y2="124"/>
+    <line x1="0" y1="186" x2="600" y2="186"/>
+    <line x1="0" y1="248" x2="600" y2="248"/>
+    <line x1="0" y1="310" x2="600" y2="310"/>
+    <line x1="0" y1="372" x2="600" y2="372"/>
+    <line x1="0" y1="434" x2="600" y2="434"/>
+    <line x1="0" y1="496" x2="600" y2="496"/>
+    <line x1="0" y1="558" x2="600" y2="558"/>
+    <line x1="62" y1="0" x2="62" y2="600"/>
+    <line x1="124" y1="0" x2="124" y2="600"/>
+    <line x1="186" y1="0" x2="186" y2="600"/>
+    <line x1="248" y1="0" x2="248" y2="600"/>
+    <line x1="310" y1="0" x2="310" y2="600"/>
+    <line x1="372" y1="0" x2="372" y2="600"/>
+    <line x1="434" y1="0" x2="434" y2="600"/>
+    <line x1="496" y1="0" x2="496" y2="600"/>
+    <line x1="558" y1="0" x2="558" y2="600"/>
+  </g>
+  <!-- Fine sub-grid -->
+  <g stroke="#163a5e" stroke-width="0.35" opacity="0.4">
+    <line x1="0" y1="31" x2="600" y2="31"/>
+    <line x1="0" y1="93" x2="600" y2="93"/>
+    <line x1="0" y1="155" x2="600" y2="155"/>
+    <line x1="0" y1="217" x2="600" y2="217"/>
+    <line x1="0" y1="279" x2="600" y2="279"/>
+    <line x1="0" y1="341" x2="600" y2="341"/>
+    <line x1="0" y1="403" x2="600" y2="403"/>
+    <line x1="0" y1="465" x2="600" y2="465"/>
+    <line x1="0" y1="527" x2="600" y2="527"/>
+    <line x1="0" y1="589" x2="600" y2="589"/>
+    <line x1="31" y1="0" x2="31" y2="600"/>
+    <line x1="93" y1="0" x2="93" y2="600"/>
+    <line x1="155" y1="0" x2="155" y2="600"/>
+    <line x1="217" y1="0" x2="217" y2="600"/>
+    <line x1="279" y1="0" x2="279" y2="600"/>
+    <line x1="341" y1="0" x2="341" y2="600"/>
+    <line x1="403" y1="0" x2="403" y2="600"/>
+    <line x1="465" y1="0" x2="465" y2="600"/>
+    <line x1="527" y1="0" x2="527" y2="600"/>
+    <line x1="589" y1="0" x2="589" y2="600"/>
+  </g>
+
+  <!-- Center glow -->
+  <rect width="600" height="600" fill="url(#glowCenter)"/>
+
+  <!-- Floating data dots -->
+  <g fill="#4080cc">
+    <circle cx="52" cy="250" r="2" opacity="0.4"/>
+    <circle cx="560" cy="240" r="2.2" opacity="0.35"/>
+    <circle cx="300" cy="60" r="1.8" opacity="0.4"/>
+    <circle cx="40" cy="460" r="1.8" opacity="0.35"/>
+    <circle cx="566" cy="470" r="2" opacity="0.3"/>
+  </g>
+
+  <!-- ===================== GHOST-ROBOT OCTOPUS ===================== -->
+  <g transform="translate(300 198) scale(1.12)">
+    <!-- hover glow -->
+    <ellipse cx="0" cy="170" rx="120" ry="12" fill="url(#hoverGlow)"/>
+    <!-- tools (drawn under the arm tips so the arms wrap the grips) -->
+    <g transform="translate(-150 -30) rotate(0.0) translate(0 -30)">
+      <path d="M -4.5 42 L -4.5 3 A 13 13 0 0 1 -6 -21 L -6 -10 L 6 -10 L 6 -21 A 13 13 0 0 1 4.5 3 L 4.5 42 Z" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+    </g>
+    <g transform="translate(-185 85) rotate(-37.9) translate(0 -30)">
+      <line x1="0" y1="10" x2="0" y2="-24" stroke="#ffb04a" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M -3.5 -24 L 3.5 -24 L 1.5 -31 L -1.5 -31 Z" fill="#ffc061"/>
+      <rect x="-8" y="10" width="16" height="34" rx="6" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+      <g stroke="#ff8a1f" stroke-width="1.6" opacity="0.8"><line x1="-3" y1="16" x2="-3" y2="38"/><line x1="3" y1="16" x2="3" y2="38"/></g>
+    </g>
+    <g transform="translate(122 168) rotate(10.7) translate(0 -30)">
+      <rect x="-26" y="-22" width="52" height="40" rx="5" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+      <line x1="-26" y1="-12" x2="26" y2="-12" stroke="#ff8a1f" stroke-width="2"/>
+      <circle cx="-20" cy="-17" r="1.6" fill="#ffc061"/><circle cx="-14" cy="-17" r="1.6" fill="#ffc061"/>
+      <path d="M -16 -4 L -8 2 L -16 8" fill="none" stroke="#ffc061" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="-4" y1="9" x2="8" y2="9" stroke="#ffc061" stroke-width="3" stroke-linecap="round"/>
+      <rect x="-5" y="18" width="10" height="16" rx="3" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+    </g>
+    <g transform="translate(190 40) rotate(23.2) translate(0 -30)">
+      <path d="M 0.0 -15.0 L 3.9 -19.6 L 7.7 -18.5 L 8.3 -12.5 L 10.6 -10.6 L 16.6 -11.1 L 18.5 -7.7 L 14.7 -2.9 L 15.0 0.0 L 19.6 3.9 L 18.5 7.7 L 12.5 8.3 L 10.6 10.6 L 11.1 16.6 L 7.7 18.5 L 2.9 14.7 L 0.0 15.0 L -3.9 19.6 L -7.7 18.5 L -8.3 12.5 L -10.6 10.6 L -16.6 11.1 L -18.5 7.7 L -14.7 2.9 L -15.0 0.0 L -19.6 -3.9 L -18.5 -7.7 L -12.5 -8.3 L -10.6 -10.6 L -11.1 -16.6 L -7.7 -18.5 L -2.9 -14.7 Z M 6 0 A 6 6 0 1 0 -6 0 A 6 6 0 1 0 6 0 Z" transform="translate(0 -6)" fill-rule="evenodd" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+      <rect x="-4" y="12" width="8" height="26" rx="3" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+    </g>
+    <g transform="translate(150 -35) rotate(0.0) translate(0 -30)">
+      <rect x="-4" y="-14" width="8" height="56" rx="3" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M -20 -28 L 12 -28 L 18 -22 L 18 -12 L -20 -12 Z" fill="#0a1a2a" stroke="url(#toolGrad)" stroke-width="3" stroke-linejoin="round"/>
+      <line x1="-20" y1="-20" x2="-26" y2="-20" stroke="#ffb04a" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <!-- arms -->
+    <g fill="none" stroke-linecap="round" filter="url(#neonBlur)">
+    <path d="M -40 34 C -70 70, -150 60, -150 -30" stroke="url(#tentGrad)" stroke-width="15"/>
+    <path d="M -24 34 C -50 110, -150 130, -185 85" stroke="url(#tentGrad)" stroke-width="15"/>
+    <path d="M -8 34 C -20 130, -90 160, -110 150" stroke="url(#tentGrad)" stroke-width="15"/>
+    <path d="M 8 34 C 20 160, 115 205, 122 168" stroke="url(#tentGrad)" stroke-width="15"/>
+    <path d="M 24 34 C 60 100, 160 110, 190 40" stroke="url(#tentGrad)" stroke-width="15"/>
+    <path d="M 40 34 C 80 60, 150 50, 150 -35" stroke="url(#tentGrad)" stroke-width="15"/>
+    <path d="M -40 34 C -70 70, -150 60, -150 -30" stroke="#0a2238" stroke-width="9"/>
+    <path d="M -24 34 C -50 110, -150 130, -185 85" stroke="#0a2238" stroke-width="9"/>
+    <path d="M -8 34 C -20 130, -90 160, -110 150" stroke="#0a2238" stroke-width="9"/>
+    <path d="M 8 34 C 20 160, 115 205, 122 168" stroke="#0a2238" stroke-width="9"/>
+    <path d="M 24 34 C 60 100, 160 110, 190 40" stroke="#0a2238" stroke-width="9"/>
+    <path d="M 40 34 C 80 60, 150 50, 150 -35" stroke="#0a2238" stroke-width="9"/>
+    </g>
+    <g fill="#00ccee" opacity="0.7">
+      <circle cx="-99.0" cy="51.6" r="1.9"/> <circle cx="-122.5" cy="39.8" r="1.9"/> <circle cx="-139.8" cy="18.1" r="1.9"/> <circle cx="-91.4" cy="101.8" r="1.9"/> <circle cx="-124.6" cy="108.6" r="1.9"/> <circle cx="-153.9" cy="105.4" r="1.9"/> <circle cx="-49.6" cy="125.9" r="1.9"/> <circle cx="-71.5" cy="142.6" r="1.9"/> <circle cx="-90.7" cy="150.5" r="1.9"/> <circle cx="59.0" cy="154.8" r="1.9"/> <circle cx="85.3" cy="174.7" r="1.9"/> <circle cx="106.4" cy="180.5" r="1.9"/> <circle cx="99.3" cy="86.9" r="1.9"/> <circle cx="132.8" cy="86.5" r="1.9"/> <circle cx="161.5" cy="74.8" r="1.9"/> <circle cx="103.1" cy="43.7" r="1.9"/> <circle cx="125.2" cy="31.6" r="1.9"/> <circle cx="140.9" cy="10.6" r="1.9"/>
+    </g>
+    <!-- antenna -->
+    <line x1="0" y1="-60" x2="0" y2="-82" stroke="#00ccee" stroke-width="3.5"/>
+    <circle cx="0" cy="-86" r="7" fill="#aaffff" filter="url(#softGlow)"/>
+    <!-- side pods -->
+    <rect x="-73" y="-8" width="12" height="24" rx="6" fill="#0a2236" stroke="#0b6e8c" stroke-width="2"/>
+    <rect x="61" y="-8" width="12" height="24" rx="6" fill="#0a2236" stroke="#0b6e8c" stroke-width="2"/>
+    <!-- dome head with ghost hem -->
+    <path d="M -62 0 A 62 62 0 0 1 62 0 L 62 30 L 46.5 44 L 31 30 L 15.5 44 L 0 30 L -15.5 44 L -31 30 L -46.5 44 L -62 30 Z"
+          fill="url(#bodyGrad)" stroke="url(#ghostGrad)" stroke-width="4" stroke-linejoin="round"/>
+    <!-- lens eye -->
+    <circle cx="0" cy="-8" r="26" fill="#040e1c" stroke="#00ccee" stroke-width="3"/>
+    <circle cx="0" cy="-8" r="17" fill="#071828" stroke="#00aadd" stroke-width="2"/>
+    <circle cx="0" cy="-8" r="10" fill="url(#eyeGlow)" filter="url(#softGlow)"/>
+    <circle cx="0" cy="-8" r="4.8" fill="#ffffff" opacity="0.92"/>
+    <circle cx="2.4" cy="-10.4" r="2" fill="#aaffff"/>
+    <!-- busy LEDs -->
+    <circle cx="-12" cy="25" r="2.8" fill="#00ffd5" filter="url(#softGlow)"/>
+    <circle cx="0" cy="25" r="2.8" fill="#ffc061" filter="url(#softGlow)"/>
+    <circle cx="12" cy="25" r="2.8" fill="#00ffd5" filter="url(#softGlow)"/>
+  </g>
+  <line x1="60" y1="548" x2="540" y2="548" stroke="#8a5a30" stroke-width="1.5" opacity="0.4"/>
+  <!-- ===================== TEXT: LOCODEV ===================== -->
+  <text x="300" y="524" text-anchor="middle" font-family="'Arial Black', Impact, sans-serif" font-weight="900" font-size="78" letter-spacing="6" fill="none" stroke="#ff8a1f" stroke-width="16" stroke-linejoin="round" filter="url(#textGlowOuter)" opacity="0.2">LOCODEV</text>
+  <text x="300" y="524" text-anchor="middle" font-family="'Arial Black', Impact, sans-serif" font-weight="900" font-size="78" letter-spacing="6" fill="#07111f" stroke="#07111f" stroke-width="2">LOCODEV</text>
+  <text x="300" y="524" text-anchor="middle" font-family="'Arial Black', Impact, sans-serif" font-weight="900" font-size="78" letter-spacing="6" fill="none" stroke="#8a5a30" stroke-width="8" stroke-linejoin="round" opacity="0.75">LOCODEV</text>
+  <text x="300" y="524" text-anchor="middle" font-family="'Arial Black', Impact, sans-serif" font-weight="900" font-size="78" letter-spacing="6" fill="none" stroke="#00ddee" stroke-width="3" stroke-linejoin="round" filter="url(#textGlowInner)">LOCODEV</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTpkMzVjNDllOC0yZmVlLTRlZGMtODQyNy03YjQyMTc3MGRhMGIAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaDbgQME1ap4ugrF984x7rUsAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDoxOGZlNzE3ZC0zNWQyLTRhYzctOTRmNy00YWI2ZWRmMjQyN2ZscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNocDiBMh24bbJRZOQHm1tGpAAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggnI6oyakI16j7C/5zsijM0gqaABDWAMhwz5FvZX72ccukZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaMs5mxlgbXINjV4LGeKJqK4AAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIHX+UPgHRPxVEYMxbPVahrsvwZQqQymvqnk2QN9wjGq3ZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GTFsZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOmQzNWM0OWU4LTJmZWUtNGVkYy04NDI3LTdiNDIxNzcwZGEwYi9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOjQ2NjQ1ODdmLTcxZjUtNDRhOS04YTEyLWM4MmZkYmEwZWU4MHJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCCcjqjJqQjXqPsL/nOyKMzSCpoAENYAyHDPkW9lfvZxy6JjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFgg20docqTJJB0rEiXlxHY/bOEDj4mNjH0SrpFslBvfILqiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggPpQgYh17f/nxuFjrDoBjfczceDkepmz0KA6LfKG8kQd0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQBJ3bw0iN+XRjligTNBZBicUD7qnqjNpqr3aACOLebKpTvUQPjWeIUa6o8NYs0MEwcmg6LesBfhcQXtDWCTEVuw=</c2pa:manifest></metadata></svg>
