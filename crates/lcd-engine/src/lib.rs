@@ -2,13 +2,13 @@
 #![cfg(unix)]
 pub mod logs;
 pub mod observations;
+mod watch;
 use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
 use lcd_plan::{Step, plan, presence_requirements};
 use lcd_profile::{Command, Profile, Reload};
 use lcd_store::Store;
 use std::{
-    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::{
@@ -24,6 +24,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use watch::Watcher;
 
 mod control;
 pub mod generation;
@@ -261,7 +262,10 @@ impl Engine {
         let steps = plan(&self.profile, &self.variant)?;
         let mut running = Running::default();
         let result = (|| -> Result<()> {
-            let mut fingerprint = self.fingerprint()?;
+            let mut changes = watch::Changes::new(self.scan()?);
+            let clock = Instant::now();
+            let mut failed = std::collections::BTreeSet::new();
+            let mut before_scan_error = None;
             for step in &steps {
                 for command in &self.profile.repos[&step.repo].prerequisites {
                     *phase.lock().unwrap() = format!("{}: prerequisites", step.repo);
@@ -300,9 +304,35 @@ impl Engine {
                         );
                     }
                 }
-                if last_watch.elapsed() >= Duration::from_millis(500) {
-                    let next = self.fingerprint()?;
-                    if fingerprint != next {
+                if last_watch.elapsed() >= watch::INTERVAL {
+                    let next = match self.scan() {
+                        Ok(next) => {
+                            if let Some(previous) = before_scan_error.take() {
+                                *phase.lock().unwrap() = previous;
+                            }
+                            next
+                        }
+                        Err(error) => {
+                            if before_scan_error.is_none() {
+                                before_scan_error = Some(phase.lock().unwrap().clone());
+                            }
+                            *phase.lock().unwrap() = format!("degraded: {error:#}");
+                            last_watch = Instant::now();
+                            thread::sleep(Duration::from_millis(20));
+                            continue;
+                        }
+                    };
+                    let changed = changes.observe(next, clock.elapsed());
+                    if !changed.is_empty() {
+                        let mut affected =
+                            lcd_plan::affected(&self.profile, &self.variant, &changed)?;
+                        // A later edit retries any failed closure too, so dependencies cannot
+                        // be launched while a prerequisite remains stopped.
+                        let mut names = changed;
+                        names.extend(failed.iter().cloned());
+                        if !failed.is_empty() {
+                            affected = lcd_plan::affected(&self.profile, &self.variant, &names)?;
+                        }
                         let generation = lcd_store::Generation {
                             id: self.generation(),
                             environment: self.key.clone(),
@@ -315,9 +345,36 @@ impl Engine {
                             .begin(&generation, "reload")?;
                         self.active_operation.store(id, Ordering::Relaxed);
                         *phase.lock().unwrap() = "stopping for reload".into();
-                        running.stop()?;
-                        self.start(&steps, &mut running, cancelled, capture_error, phase)?;
-                        fingerprint = next;
+                        let names: std::collections::BTreeSet<_> =
+                            affected.iter().map(|s| s.repo.clone()).collect();
+                        running.stop_selected(&names)?;
+                        match self.start(&affected, &mut running, cancelled, capture_error, phase) {
+                            Ok(()) => {
+                                failed.clear();
+                            }
+                            Err(error) => {
+                                if format!("{error:#}").contains("exited")
+                                    || format!("{error:#}").contains("ownership unknown")
+                                {
+                                    return Err(error);
+                                }
+                                running.stop_selected(&names)?;
+                                Store::open(&self.home.join("data/db.sqlite"))?.finish(
+                                    &self.key,
+                                    id,
+                                    lcd_store::Outcome::Failed,
+                                )?;
+                                self.record("*", &format!("reload failed: {error:#}"))?;
+                                *phase.lock().unwrap() = format!(
+                                    "degraded: reload failed for {names:?}: {error:#}; fix inputs and edit a watched file to retry, or lcd down"
+                                );
+                                failed = names;
+                            }
+                        }
+                        // Restore global dependency order for eventual reverse-order shutdown.
+                        running
+                            .children
+                            .sort_by_key(|(name, _)| steps.iter().position(|s| &s.repo == name));
                     }
                     last_watch = Instant::now();
                 }
@@ -397,15 +454,17 @@ impl Engine {
                     step.repo
                 )
             })?;
-            running.captures.push(logs::capture(
-                child.stdout.take().unwrap(),
-                log.clone(),
-                capture_error.clone(),
+            running.captures.push((
+                step.repo.clone(),
+                logs::capture(
+                    child.stdout.take().unwrap(),
+                    log.clone(),
+                    capture_error.clone(),
+                ),
             ));
-            running.captures.push(logs::capture(
-                child.stderr.take().unwrap(),
-                log,
-                capture_error.clone(),
+            running.captures.push((
+                step.repo.clone(),
+                logs::capture(child.stderr.take().unwrap(), log, capture_error.clone()),
             ));
             running.children.push((step.repo.clone(), child));
             self.journal_child(&step.repo, running.children.last().unwrap().1.id(), &cwd)?;
@@ -474,36 +533,6 @@ impl Engine {
         *phase.lock().unwrap() = "ready".into();
         Ok(())
     }
-    fn fingerprint(&self) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
-        let mut files = BTreeMap::new();
-        for step in plan(&self.profile, &self.variant)? {
-            let repo = &self.profile.repos[&step.repo];
-            let variant = &repo.variants[&step.variant];
-            if variant.reload == Reload::Restart {
-                for path in &variant.watch {
-                    snapshot(&self.root.join(&repo.path).join(path), &mut files)?;
-                }
-            }
-        }
-        Ok(files)
-    }
-}
-fn snapshot(path: &Path, files: &mut BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() {
-        return Ok(());
-    }
-    if metadata.is_dir() {
-        for entry in fs::read_dir(path)? {
-            snapshot(&entry?.path(), files)?;
-        }
-    } else {
-        files.insert(path.into(), fs::read(path)?);
-    }
-    Ok(())
 }
 fn process(command: &Command, cwd: &Path) -> Process {
     let mut process = Process::new(&command.argv[0]);
@@ -529,9 +558,26 @@ pub fn run(command: &Command, cwd: &Path) -> Result<String> {
 #[derive(Default)]
 struct Running {
     children: Vec<(String, Child)>,
-    captures: Vec<logs::Capture>,
+    captures: Vec<(String, logs::Capture)>,
 }
 impl Running {
+    fn stop_selected(&mut self, names: &std::collections::BTreeSet<String>) -> Result<()> {
+        let (selected, retained) = self
+            .children
+            .drain(..)
+            .partition(|(name, _)| names.contains(name));
+        self.children = retained;
+        let (captures, retained) = self
+            .captures
+            .drain(..)
+            .partition(|(name, _)| names.contains(name));
+        self.captures = retained;
+        let mut selected = Running {
+            children: selected,
+            captures,
+        };
+        selected.stop()
+    }
     fn stop(&mut self) -> Result<()> {
         for (_, child) in self.children.iter_mut().rev() {
             // The supervisor created each process group and retains its Child handle.

@@ -349,6 +349,9 @@ impl Application {
                         e.profile.repos[&s.repo].variants[&s.variant].build.len()
                     );
                 }
+                for phase in lcd_plan::phases(&e.profile, &e.variant)? {
+                    text += &format!("  phase: {phase:?}\n");
+                }
                 text
             }
             Command::Urls => {

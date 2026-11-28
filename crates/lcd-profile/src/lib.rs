@@ -73,6 +73,12 @@ pub struct Variant {
     pub reload: Reload,
     #[serde(default)]
     pub watch: Vec<PathBuf>,
+    /// Explicit consumer inputs, keyed by a required repository.
+    #[serde(default)]
+    pub watch_inputs: BTreeMap<String, Vec<PathBuf>>,
+    /// Relative subtree prefixes, applied within each watched repository.
+    #[serde(default)]
+    pub watch_exclude: Vec<PathBuf>,
 }
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -215,11 +221,27 @@ impl Profile {
                 }
                 if variant.reload == Reload::Restart {
                     ensure!(
-                        !variant.watch.is_empty(),
+                        !variant.watch.is_empty() || !variant.watch_inputs.is_empty(),
                         "{name}:{variant_name}: restart reload requires explicit watch paths"
                     );
                 }
-                for path in &variant.watch {
+                for (provider, paths) in &variant.watch_inputs {
+                    ensure!(
+                        variant.requires_present.contains(provider)
+                            || variant.dependencies.contains_key(provider),
+                        "{name}:{variant_name}: watch_inputs.{provider} requires an explicit presence or runtime dependency"
+                    );
+                    ensure!(
+                        !paths.is_empty(),
+                        "{name}:{variant_name}: watch_inputs.{provider} needs paths"
+                    );
+                }
+                for path in variant
+                    .watch
+                    .iter()
+                    .chain(&variant.watch_exclude)
+                    .chain(variant.watch_inputs.values().flatten())
+                {
                     ensure!(
                         !path.as_os_str().is_empty()
                             && path
@@ -376,5 +398,46 @@ mod tests {
             ))
             .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+    #[test]
+    fn cross_repo_inputs_require_declared_dependency_and_bounded_paths() {
+        let mut p = Profile::parse(include_str!("../../../examples/fullstack.toml")).unwrap();
+        p.repos
+            .get_mut("api")
+            .unwrap()
+            .variants
+            .get_mut("dev")
+            .unwrap()
+            .watch_inputs
+            .insert("web".into(), vec!["src".into()]);
+        assert!(
+            p.validate()
+                .unwrap_err()
+                .to_string()
+                .contains("explicit presence")
+        );
+        p.repos
+            .get_mut("api")
+            .unwrap()
+            .variants
+            .get_mut("dev")
+            .unwrap()
+            .requires_present
+            .push("web".into());
+        p.validate().unwrap();
+        p.repos
+            .get_mut("api")
+            .unwrap()
+            .variants
+            .get_mut("dev")
+            .unwrap()
+            .watch_exclude
+            .push("../outside".into());
+        assert!(p.validate().unwrap_err().to_string().contains("relative"));
     }
 }

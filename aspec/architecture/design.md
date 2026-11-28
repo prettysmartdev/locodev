@@ -15,3 +15,5 @@
 See [grand architecture](grand-architecture.md) for desired boundaries and contracts, and the [work-item index](../work-items/README.md) for known gaps and implementation sequencing. Do not turn current placement into a permanent layering rule.
 
 `lcd-engine/control` owns responsive socket service, `leases` owns worktree/operation locks and crash fences, and `generation` owns private runtime snapshots. Child exit inspection uses WNOWAIT until process-group cleanup completes, preventing PID recycling before owned signals. SQLite schema 2 adds transactional request-to-operation identities.
+
+Managed reload uses bounded metadata scans with explicit cross-repo inputs and subtree exclusions. Pure dependency closure and phase plans live in `lcd-plan`; the engine retains unaffected processes/captures, coalesces changes and retries failed closures after subsequent watched edits. CLI/TUI share phase plan output.

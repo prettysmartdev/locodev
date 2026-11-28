@@ -1,7 +1,7 @@
 # Work Item: Task
 
 Title: Build-aware dependency planning and managed reload
-Status: planned
+Status: complete
 Depends on: 0001, 0004, 0007
 
 ## Summary
@@ -63,6 +63,12 @@ Follow the [grand architecture](../architecture/grand-architecture.md). The work
 
 Update README/examples and relevant implementation guidance to match shipped behavior. Record verification and remaining acceptance cases here; keep the grand architecture purely about the ideal end state.
 
-## Implementation Baseline
+## Completion evidence
 
-The bootstrap implements `build` and `requires_present`, including initial build and full-graph managed-restart builds, path preflight, build diagnostics and startup-budget accounting. Remaining work includes typed phase/event representation, cancellable builds (0004), bounded dependency-aware invalidation, cross-repo source watches, and role-aware terminal presentation (0008). This item remains planned until all acceptance criteria pass.
+- Compatible schema 1 additions `watch_inputs` and `watch_exclude` validate explicit presence/runtime ownership and relative path boundaries. The compiled example and profile-authoring guidance document both. Shared typed phase plans expose presence, ordered builds, launch and readiness without executing effects.
+- Metadata watcher scans use constant-sized file stamps, a 10,000-entry budget and 64-level depth limit; no file contents are read. Symlinks are skipped, exclusions prune subtrees, and errors/overflow remain visible with automatic rescan. A pure clock-driven accumulator applies a 300 ms quiet debounce at 100 ms scan intervals.
+- Pure reverse dependency closure planning preserves unaffected processes and log captures. Affected processes stop in reverse dependency order and rebuild/start in readiness order. Source changes during work remain visible to the next scan. Reload uses existing supervisor cancellation, operation journaling and repository ownership.
+- Failed reloads clean only the affected closure, retain unaffected services, journal failure and expose degraded status with a watched-edit retry action. Subsequent edits retry stopped dependencies before dependent launches. Unsafe pull/test still requires explicit shutdown under 0004's compatibility policy, so mutations cannot race an active watcher.
+- Verification: `make check` (54 tests), locked workspace build, terminal smoke and lifecycle smoke on Linux. Fixtures cover cross-repo presence-only inputs, native noninterference, unaffected PIDs, build failure/retry, edits during a blocked rebuild, large sparse files, rename/delete, exclusions/symlinks, overflow, deterministic debounce and existing cancellation paths. macOS runs through the existing CI matrix.
+
+Operational limits: metadata polling observes persistent changes, not every transient create/delete between scans. Scan overflow requires narrower paths or exclusions; errors do not initiate partial reload plans. Filesystem calls rely on local filesystem responsiveness. Native services may restart as runtime dependents but never because lcd watches their own source. Full per-repo terminal rendering remains 0008.

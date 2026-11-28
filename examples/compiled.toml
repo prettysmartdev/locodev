@@ -26,5 +26,7 @@ command = { argv = ["./target/debug/api"] }
 ready = { argv = ["curl", "--fail", "--silent", "http://localhost:8080/health"], timeout_secs = 20 }
 reload = "restart"
 watch = ["src", "Cargo.toml"]
+watch_inputs = { schemas = ["src"] }
+watch_exclude = ["src/generated", "target"]
 # lcd rebuilds api before each managed restart. Do not watch generated target/.
 # Presence alone does not watch schemas/ or execute any commands there.
