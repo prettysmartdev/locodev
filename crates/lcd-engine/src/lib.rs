@@ -1,5 +1,7 @@
 //! Unix supervisor, bounded commands, and durable operation history.
 #![cfg(unix)]
+pub mod logs;
+pub mod observations;
 use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
 use lcd_plan::{Step, plan, presence_requirements};
@@ -16,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command as Process, Stdio},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -39,6 +41,8 @@ impl Engine {
         variant: String,
     ) -> Result<Self> {
         fs::create_dir_all(home.join("data"))?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(home.join("data"), fs::Permissions::from_mode(0o700))?;
         // Stable FNV-1a identity, independent of Rust's randomized hashers.
         let identity = format!(
             "{}\0{}",
@@ -60,7 +64,9 @@ impl Engine {
         self.home.join("data").join(format!("{}.sock", self.key))
     }
     pub fn log(&self) -> PathBuf {
-        self.home.join("data").join(format!("{}.log", self.key))
+        self.home
+            .join("data")
+            .join(format!("{}-{}.logs", self.key, self.generation()))
     }
     pub fn repo_log(&self, repo: &str) -> PathBuf {
         let id = self
@@ -71,7 +77,15 @@ impl Engine {
             .unwrap_or(0);
         self.home
             .join("data")
-            .join(format!("{}-repo-{id}.log", self.key))
+            .join(format!("{}-{}-repo-{id}.logs", self.key, self.generation()))
+    }
+    pub fn generation(&self) -> String {
+        let hash = format!("{}\0{:?}\0{}", self.key, self.profile, self.variant)
+            .bytes()
+            .fold(0xcbf29ce484222325u64, |h, b| {
+                (h ^ b as u64).wrapping_mul(0x100000001b3)
+            });
+        format!("{hash:016x}")
     }
     fn record(&self, repo: &str, state: &str) -> Result<()> {
         Store::open(&self.home.join("data/db.sqlite"))?.observe(&self.key, repo, state)?;
@@ -119,6 +133,9 @@ impl Engine {
         Ok(())
     }
     pub fn action(&self, action: &str, mut progress: impl FnMut(String)) -> Result<()> {
+        if action == "doctor" || action == "probe" {
+            return self.probe(action == "doctor", progress);
+        }
         self.check_paths()?;
         let steps = plan(&self.profile, &self.variant)?;
         // Preflight the entire operation before making changes.
@@ -184,16 +201,26 @@ impl Engine {
         let _lock = self.lock()?;
         self.check_paths()?;
         let steps = plan(&self.profile, &self.variant)?;
-        self.action("doctor", |line| println!("{line}"))?;
+        let mut supervisor_log = logs::Writer::new(&self.log())?;
+        let mut log_error = None;
+        self.action("doctor", |line| {
+            if let Err(e) = supervisor_log.append(line.as_bytes()) {
+                log_error = Some(e);
+            }
+        })?;
+        if let Some(e) = log_error {
+            return Err(e);
+        }
         let _ = fs::remove_file(self.socket());
         let listener = UnixListener::bind(self.socket())
             .context("cannot bind supervisor socket (profile home path may be too long)")?;
         listener.set_nonblocking(true)?;
         let _socket_guard = SocketGuard(self.socket());
         let mut running = Running::default();
+        let capture_error = Arc::new(Mutex::new(None));
         // Capture before builds/startup so source edits during them are not swallowed.
         let mut fingerprint = self.fingerprint()?;
-        self.start(&steps, &mut running, &cancelled)?;
+        self.start(&steps, &mut running, &cancelled, &capture_error)?;
         let mut last_watch = Instant::now();
         while !cancelled.load(Ordering::Relaxed) {
             if let Ok((mut stream, _)) = listener.accept() {
@@ -203,7 +230,9 @@ impl Engine {
                     let response = match request.as_str() {
                         "status" => steps
                             .iter()
-                            .map(|s| format!("{}:{}  running\n", s.repo, s.variant))
+                            .map(|s| format!("{}:{}  running; readiness {}{}\n", s.repo, s.variant,
+                                if self.profile.repos[&s.repo].variants[&s.variant].ready.is_some() { "startup check passed (historical; retry lcd probe for current evidence)" } else { "unknown (no readiness check)" },
+                                capture_error.lock().unwrap().as_ref().map_or(String::new(), |e|format!("; {e}"))))
                             .collect::<String>(),
                         "down" => {
                             running.stop();
@@ -235,7 +264,7 @@ impl Engine {
                 if fingerprint != next {
                     // Restart the full graph so dependents never retain stale connections.
                     running.stop();
-                    self.start(&steps, &mut running, &cancelled)?;
+                    self.start(&steps, &mut running, &cancelled, &capture_error)?;
                     fingerprint = next;
                 }
                 last_watch = Instant::now();
@@ -246,25 +275,57 @@ impl Engine {
         self.record("*", "stopped")?;
         Ok(())
     }
-    fn start(&self, steps: &[Step], running: &mut Running, cancelled: &AtomicBool) -> Result<()> {
+    fn start(
+        &self,
+        steps: &[Step],
+        running: &mut Running,
+        cancelled: &AtomicBool,
+        capture_error: &Arc<Mutex<Option<String>>>,
+    ) -> Result<()> {
         self.check_paths()?;
         for step in steps {
             ensure!(!cancelled.load(Ordering::Relaxed), "startup cancelled");
             let repo = &self.profile.repos[&step.repo];
             let variant = &repo.variants[&step.variant];
             let cwd = self.root.join(&repo.path);
-            let mut log = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.repo_log(&step.repo))?;
+            let log = Arc::new(Mutex::new(logs::Writer::with_limits(
+                &self.repo_log(&step.repo),
+                self.profile.logs.segment_bytes,
+                self.profile.logs.files,
+            )?));
             for (index, build) in variant.build.iter().enumerate() {
                 ensure!(!cancelled.load(Ordering::Relaxed), "startup cancelled");
                 self.record(&step.repo, "building")?;
-                writeln!(log, "[lcd] build step {}", index + 1)?;
-                match run(build, &cwd) {
-                    Ok(output) => writeln!(log, "{output}")?,
+                log.lock()
+                    .unwrap()
+                    .append(format!("[lcd] build step {}\n", index + 1).as_bytes())?;
+                let build_result = observations::execute(build, &cwd);
+                self.save_probe(
+                    &step.repo,
+                    observations::Kind::Build,
+                    observations::Execution {
+                        outcome: build_result.outcome,
+                        diagnostic: format!(
+                            "build step {}: {}",
+                            index + 1,
+                            build_result.diagnostic
+                        ),
+                    },
+                )?;
+                match if build_result.outcome == observations::Outcome::Success {
+                    Ok(build_result.diagnostic)
+                } else {
+                    Err(anyhow::anyhow!(
+                        "build {:?}: {}",
+                        build_result.outcome,
+                        build_result.diagnostic
+                    ))
+                } {
+                    Ok(output) => log.lock().unwrap().append(output.as_bytes())?,
                     Err(error) => {
-                        writeln!(log, "[lcd] build failed: {error:#}")?;
+                        log.lock()
+                            .unwrap()
+                            .append(format!("[lcd] build failed: {error:#}\n").as_bytes())?;
                         self.record(&step.repo, "build_failed")?;
                         return Err(error).with_context(|| format!("{}:{}: build step {} failed; fix the build and retry lcd up (see lcd logs {})", step.repo, step.variant, index + 1, step.repo));
                     }
@@ -272,10 +333,23 @@ impl Engine {
             }
             ensure!(!cancelled.load(Ordering::Relaxed), "startup cancelled");
             let mut process = process(&variant.command, &cwd);
-            process.stdout(log.try_clone()?).stderr(log);
-            let child = process.spawn().with_context(|| {
-                format!("{}: cannot launch {:?}", step.repo, variant.command.argv)
+            process.stdout(Stdio::piped()).stderr(Stdio::piped());
+            let mut child = process.spawn().with_context(|| {
+                format!(
+                    "{}: cannot launch configured service; check executable",
+                    step.repo
+                )
             })?;
+            running.captures.push(logs::capture(
+                child.stdout.take().unwrap(),
+                log.clone(),
+                capture_error.clone(),
+            ));
+            running.captures.push(logs::capture(
+                child.stderr.take().unwrap(),
+                log,
+                capture_error.clone(),
+            ));
             running.children.push((step.repo.clone(), child));
             if let Some(check) = &variant.ready {
                 // A readiness probe is bounded; nonzero exit means startup failed.
@@ -287,11 +361,25 @@ impl Engine {
                         .saturating_duration_since(Instant::now())
                         .as_secs()
                         .max(1);
-                    match run(&attempt,&cwd) {
-                        Ok(_) => break,
-                        Err(error) if Instant::now()>=deadline => return Err(error).with_context(|| format!("{}: readiness deadline exceeded; inspect repo logs and readiness command",step.repo)),
-                        Err(_) => thread::sleep(Duration::from_millis(100)),
+                    let observation = self.save_probe(
+                        &step.repo,
+                        observations::Kind::Readiness,
+                        observations::interpret(
+                            observations::execute(&attempt, &cwd),
+                            variant.ready_format == lcd_profile::ProbeFormat::Structured,
+                        ),
+                    )?;
+                    if observation.outcome == observations::Outcome::Success {
+                        break;
                     }
+                    ensure!(
+                        Instant::now() < deadline,
+                        "{}: readiness {:?}: {}; retry lcd probe",
+                        step.repo,
+                        observation.outcome,
+                        observation.diagnostic
+                    );
+                    thread::sleep(Duration::from_millis(100));
                     for (name, child) in &mut running.children {
                         ensure!(
                             child.try_wait()?.is_none(),
@@ -299,6 +387,15 @@ impl Engine {
                         );
                     }
                 }
+            } else {
+                self.save_probe(
+                    &step.repo,
+                    observations::Kind::Readiness,
+                    observations::Execution {
+                        outcome: observations::Outcome::Unknown,
+                        diagnostic: "no readiness criterion configured".into(),
+                    },
+                )?;
             }
             for (name, child) in &mut running.children {
                 ensure!(
@@ -351,50 +448,21 @@ fn process(command: &Command, cwd: &Path) -> Process {
         .process_group(0);
     process
 }
-/// Capture command output to a temporary file, avoiding pipe deadlocks on large output.
+/// Finite output capture uses two drainers and a shared 64 KiB budget, never a spool file.
 pub fn run(command: &Command, cwd: &Path) -> Result<String> {
-    let mut process = process(command, cwd);
-    // Anonymous files avoid exposing output and clean up automatically.
-    let output = tempfile::tempfile()?;
-    process
-        .stdout(output.try_clone()?)
-        .stderr(output.try_clone()?);
-    let child = process
-        .spawn()
-        .with_context(|| format!("cannot execute {:?} in {}", command.argv, cwd.display()))?;
-    let mut running = Running {
-        children: vec![("command".into(), child)],
-    };
-    let deadline = Instant::now() + Duration::from_secs(command.timeout_secs);
-    let status = loop {
-        if let Some(status) = running.children[0].1.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            bail!(
-                "command {:?} timed out after {}s",
-                command.argv,
-                command.timeout_secs
-            );
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
-    use std::io::{Seek, SeekFrom};
-    let mut output = output;
-    output.seek(SeekFrom::Start(0))?;
-    let mut bytes = Vec::new();
-    output.take(1024 * 1024).read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let result = observations::execute(command, cwd);
     ensure!(
-        status.success(),
-        "command {:?} failed ({status}):\n{text}",
-        command.argv
+        result.outcome == observations::Outcome::Success,
+        "command {:?} (failed or timed out): {}; retry after correcting the command/tool",
+        result.outcome,
+        result.diagnostic
     );
-    Ok(text)
+    Ok(result.diagnostic)
 }
 #[derive(Default)]
 struct Running {
     children: Vec<(String, Child)>,
+    captures: Vec<logs::Capture>,
 }
 impl Running {
     fn stop(&mut self) {
@@ -414,6 +482,7 @@ impl Running {
             let _ = child.wait();
         }
         self.children.clear();
+        self.captures.clear();
     }
 }
 impl Drop for Running {
