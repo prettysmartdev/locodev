@@ -7,6 +7,13 @@ use std::{
     thread,
     time::Duration,
 };
+pub(crate) fn worker_outcome<T>(result: &Result<T>) -> Outcome {
+    match result {
+        Ok(_) => Outcome::Completed,
+        Err(error) if error.is::<lcd_engine::ownership::OwnershipLost>() => Outcome::Uncertain,
+        Err(_) => Outcome::Failed,
+    }
+}
 impl Application {
     fn task_socket(&self, id: i64) -> PathBuf {
         self.context
@@ -68,9 +75,11 @@ impl Application {
                 }
                 thread::sleep(Duration::from_millis(10));
             }
-            let result = worker
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("worker panicked; operation uncertain")));
+            let result = worker.join().unwrap_or_else(|_| {
+                Err(lcd_engine::ownership::OwnershipLost::error(
+                    "worker panicked; operation uncertain",
+                ))
+            });
             for mut stream in waiting {
                 let response = if result
                     .as_ref()
@@ -100,11 +109,7 @@ impl Application {
         if let Err(error) = &result {
             e.record("*", &format!("operation {id}: {error:#}"))?;
         }
-        let outcome = if result.is_ok() {
-            Outcome::Completed
-        } else {
-            Outcome::Failed
-        };
+        let outcome = worker_outcome(&result);
         Store::open(&e.home.join("data/db.sqlite"))?.finish(&e.key, id, outcome)?;
         result
     }
