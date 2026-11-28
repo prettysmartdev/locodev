@@ -123,6 +123,7 @@ impl Application {
             context,
             self.process.clone(),
             self.browser.clone(),
+            self.git_host.clone(),
         ))
     }
     pub fn preview(&self) -> Result<Preview> {

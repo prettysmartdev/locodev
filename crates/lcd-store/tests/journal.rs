@@ -258,8 +258,10 @@ fn schema_two_requests_preserve_history_but_cannot_guess_payloads() {
     drop(store);
     // Recreate exactly the schema-2 requests table, retaining its operation/journal.
     let db = Connection::open(&path).unwrap();
-    db.execute_batch("ALTER TABLE requests DROP COLUMN payload; PRAGMA user_version=2;")
-        .unwrap();
+    db.execute_batch(
+        "ALTER TABLE requests DROP COLUMN payload; DROP TABLE git_groups; PRAGMA user_version=2;",
+    )
+    .unwrap();
     drop(db);
     let mut store = Store::open(&path).unwrap();
     let error = store
@@ -283,7 +285,7 @@ fn schema_two_requests_preserve_history_but_cannot_guess_payloads() {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        3
+        4
     );
 }
 

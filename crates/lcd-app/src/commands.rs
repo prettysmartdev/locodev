@@ -1,8 +1,15 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    Git {
+        action: String,
+        group: String,
+        input: String,
+    },
     Validate,
     Preview,
-    Apply { generation: String },
+    Apply {
+        generation: String,
+    },
     Up,
     Down,
     Status,
@@ -11,15 +18,24 @@ pub enum Command {
     Probe,
     Pull,
     Test,
-    Logs { repo: Option<String> },
+    Logs {
+        repo: Option<String>,
+    },
     Urls,
-    Open { repo: String, name: String },
+    Open {
+        repo: String,
+        name: String,
+    },
 }
 pub struct CommandInfo {
     pub name: &'static str,
     pub arguments: &'static [&'static str],
 }
 pub const CATALOGUE: &[CommandInfo] = &[
+    CommandInfo {
+        name: "git",
+        arguments: &["action", "group/repo", "input"],
+    },
     CommandInfo {
         name: "preview",
         arguments: &[],
@@ -80,6 +96,7 @@ pub const CATALOGUE: &[CommandInfo] = &[
 impl Command {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Git { .. } => "git",
             Self::Preview => "preview",
             Self::Apply { .. } => "apply",
             Self::Validate => "validate",
@@ -104,6 +121,7 @@ impl Command {
     pub fn from_arguments(name: &str, args: &[String]) -> anyhow::Result<Self> {
         use anyhow::{bail, ensure};
         let required = match name {
+            "git" => 3,
             "open" => 2,
             "apply" => 1,
             "logs" => 0,
@@ -114,6 +132,11 @@ impl Command {
             "{name}: invalid arguments"
         );
         Ok(match name {
+            "git" => Self::Git {
+                action: args[0].clone(),
+                group: args[1].clone(),
+                input: args[2].clone(),
+            },
             "validate" => Self::Validate,
             "preview" => Self::Preview,
             "apply" => Self::Apply {
@@ -153,6 +176,15 @@ impl Command {
         };
         field(self.name());
         match self {
+            Self::Git {
+                action,
+                group,
+                input,
+            } => {
+                field(action);
+                field(group);
+                field(input);
+            }
             Self::Apply { generation } => field(generation),
             Self::Open { repo, name } => {
                 field(repo);
@@ -198,6 +230,7 @@ mod identity_tests {
         let mut identities = std::collections::BTreeSet::new();
         for info in CATALOGUE {
             let args = match info.name {
+                "git" => vec!["show".into(), "group".into(), "".into()],
                 "open" => vec!["api".into(), "web".into()],
                 "apply" => vec!["review".into()],
                 _ => vec![],
@@ -206,6 +239,26 @@ mod identity_tests {
             assert!(identities.insert(command.request_fingerprint()));
         }
         for command in [
+            Command::Git {
+                action: "commit".into(),
+                group: "group".into(),
+                input: "1".into(),
+            },
+            Command::Git {
+                action: "commit".into(),
+                group: "group".into(),
+                input: "2".into(),
+            },
+            Command::Git {
+                action: "push".into(),
+                group: "group".into(),
+                input: "1".into(),
+            },
+            Command::Git {
+                action: "commit".into(),
+                group: "other".into(),
+                input: "1".into(),
+            },
             Command::Open {
                 repo: "a:b".into(),
                 name: "c\n\0".into(),

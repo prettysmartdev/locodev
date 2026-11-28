@@ -649,6 +649,7 @@ dependencies = [
  "libc",
  "ratatui",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -663,6 +664,7 @@ dependencies = [
  "libc",
  "sha2",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -677,6 +679,7 @@ dependencies = [
  "libc",
  "rusqlite",
  "serde",
+ "sha2",
  "tempfile",
  "toml",
 ]
