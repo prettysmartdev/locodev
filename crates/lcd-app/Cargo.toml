@@ -1,0 +1,16 @@
+[package]
+name = "lcd-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+lcd-profile = { path = "../lcd-profile" }
+lcd-plan = { path = "../lcd-plan" }
+lcd-engine = { path = "../lcd-engine" }
+lcd-store = { path = "../lcd-store" }
+libc.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

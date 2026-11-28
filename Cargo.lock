@@ -594,11 +594,25 @@ dependencies = [
  "clap",
  "crossterm",
  "ctrlc",
+ "lcd-app",
  "lcd-engine",
  "lcd-plan",
  "lcd-profile",
  "libc",
  "ratatui",
+ "tempfile",
+]
+
+[[package]]
+name = "lcd-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "lcd-engine",
+ "lcd-plan",
+ "lcd-profile",
+ "lcd-store",
+ "libc",
  "tempfile",
 ]
 
@@ -610,6 +624,7 @@ dependencies = [
  "fs2",
  "lcd-plan",
  "lcd-profile",
+ "lcd-store",
  "libc",
  "rusqlite",
  "tempfile",
@@ -631,6 +646,14 @@ dependencies = [
  "serde",
  "toml",
  "url",
+]
+
+[[package]]
+name = "lcd-store"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "tempfile",
 ]
 
 [[package]]
