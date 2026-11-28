@@ -8,6 +8,7 @@ pub enum RepoState {
     Desired,
     Prerequisites,
     Building,
+    Built,
     Starting,
     Readiness,
     Running,
@@ -31,13 +32,13 @@ pub struct LiveView {
     pub repos: BTreeMap<String, RepoProgress>,
 }
 impl Engine {
-    pub(crate) fn set_repo_state(&self, repo: &str, state: RepoState, build_step: usize) {
+    pub fn set_repo_state(&self, repo: &str, state: RepoState, build_step: usize) {
         self.repo_progress
             .lock()
             .unwrap()
             .insert(repo.into(), RepoProgress { state, build_step });
     }
-    pub(crate) fn live_view(&self, phase: String, diagnostic: String) -> LiveView {
+    pub fn live_view(&self, phase: String, diagnostic: String) -> LiveView {
         LiveView {
             environment: self.key.clone(),
             generation: self.generation(),

@@ -1,10 +1,10 @@
 //! Process identity is retained by unreaped direct children, never restored from PIDs.
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use std::process::Child;
 
 // WNOWAIT preserves the child identity (including a zombie) until group cleanup finishes.
 // A numeric PID cannot be recycled while this direct child remains unreaped.
-pub(crate) fn exited(child: &Child) -> std::io::Result<Option<std::process::ExitStatus>> {
+pub fn exited(child: &Child) -> std::io::Result<Option<std::process::ExitStatus>> {
     use std::os::unix::process::ExitStatusExt;
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     let result = unsafe {
@@ -31,7 +31,7 @@ pub(crate) fn exited(child: &Child) -> std::io::Result<Option<std::process::Exit
     )))
 }
 
-pub(crate) fn signal_owned(child: &Child, signal: i32) -> Result<()> {
+pub fn signal_owned(child: &Child, signal: i32) -> Result<()> {
     if unsafe { libc::kill(-(child.id() as i32), signal) } == -1 {
         let error = std::io::Error::last_os_error();
         // Darwin counts zombies in the group but has no signalable member, returning EPERM.
@@ -43,10 +43,11 @@ pub(crate) fn signal_owned(child: &Child, signal: i32) -> Result<()> {
         {
             return Ok(());
         }
-        ensure!(
-            error.raw_os_error() == Some(libc::ESRCH),
-            "ownership unknown: signal failed: {error}; preserve leases and inspect manually"
-        );
+        if error.raw_os_error() != Some(libc::ESRCH) {
+            return Err(OwnershipLost::error(format!(
+                "signal failed: {error}; preserve leases and inspect manually"
+            )));
+        }
     }
     Ok(())
 }
@@ -91,4 +92,19 @@ fn group_finished(leader: u32) -> bool {
         }
     }
     true
+}
+
+/// Signals and recovery decisions use this type, never diagnostic text.
+#[derive(Debug)]
+pub struct OwnershipLost;
+impl std::fmt::Display for OwnershipLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ownership unknown")
+    }
+}
+impl std::error::Error for OwnershipLost {}
+impl OwnershipLost {
+    pub fn error(message: impl Into<String>) -> anyhow::Error {
+        anyhow::Error::new(Self).context(message.into())
+    }
 }

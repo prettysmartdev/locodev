@@ -1,4 +1,5 @@
-use lcd_engine::{Engine, run};
+use lcd_app::runtime::Runtime as Engine;
+use lcd_engine::run;
 use lcd_profile::{Command, Profile};
 use std::{
     collections::BTreeMap,

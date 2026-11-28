@@ -21,6 +21,23 @@ pub fn plan(profile: &Profile, variant: &str) -> Result<Vec<Step>> {
                 .join(", ")
         )
     })?;
+    let mut artifacts = BTreeMap::new();
+    for (name, mode) in current {
+        for (provider, artifact) in &profile.repos[name].variants[mode].requires_build {
+            anyhow::ensure!(
+                !current.contains_key(provider),
+                "{name}:{mode}: artifact provider {provider} must be build-only in profile variant {variant}; use variant build steps for a selected service"
+            );
+            if let Some((previous, owner)) =
+                artifacts.insert(provider, (artifact, format!("{name}:{mode}")))
+            {
+                anyhow::ensure!(
+                    previous == artifact,
+                    "artifact conflict: {owner} requires {provider}:{previous}, but {name}:{mode} requires {provider}:{artifact}"
+                );
+            }
+        }
+    }
     for (name, mode) in current {
         for (dep, required) in &profile.repos[name].variants[mode].dependencies {
             match current.get(dep) {
@@ -81,7 +98,12 @@ pub fn presence_requirements(
 ) -> Result<BTreeMap<String, Vec<String>>> {
     let mut required: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for step in plan(profile, variant)? {
-        for name in &profile.repos[&step.repo].variants[&step.variant].requires_present {
+        let config = &profile.repos[&step.repo].variants[&step.variant];
+        for name in config
+            .requires_present
+            .iter()
+            .chain(config.requires_build.keys())
+        {
             let users = required.entry(name.clone()).or_default();
             if !users.contains(&step.repo) {
                 users.push(step.repo.clone());
@@ -96,24 +118,55 @@ pub fn affected(
     variant: &str,
     changed: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<Step>> {
+    let steps = plan(profile, variant)?;
     let mut invalid = changed.clone();
-    Ok(plan(profile, variant)?
-        .into_iter()
-        .filter(|step| {
-            let dependencies = &profile.repos[&step.repo].variants[&step.variant].dependencies;
-            if invalid.contains(&step.repo) || dependencies.keys().any(|d| invalid.contains(d)) {
+    // Rebuilding a shared artifact also invalidates every consumer of that artifact.
+    // Iterate to a fixed point before touching processes, then retain stable plan order.
+    loop {
+        let before = invalid.len();
+        let providers: std::collections::BTreeSet<_> = steps
+            .iter()
+            .filter(|s| invalid.contains(&s.repo))
+            .flat_map(|s| {
+                profile.repos[&s.repo].variants[&s.variant]
+                    .requires_build
+                    .keys()
+                    .cloned()
+            })
+            .collect();
+        for step in &steps {
+            let config = &profile.repos[&step.repo].variants[&step.variant];
+            if config.dependencies.keys().any(|d| invalid.contains(d))
+                || config
+                    .requires_build
+                    .keys()
+                    .any(|p| providers.contains(p) || invalid.contains(p))
+            {
                 invalid.insert(step.repo.clone());
-                true
-            } else {
-                false
             }
-        })
+        }
+        if invalid.len() == before {
+            break;
+        }
+    }
+    Ok(steps
+        .into_iter()
+        .filter(|s| invalid.contains(&s.repo))
         .collect())
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Phase {
     Present(String),
-    Build { repo: String, index: usize },
+    Artifact {
+        repo: String,
+        artifact: String,
+        index: usize,
+    },
+    Build {
+        repo: String,
+        index: usize,
+    },
     Launch(String),
     Readiness(String),
 }
@@ -123,8 +176,20 @@ pub fn phases(profile: &Profile, variant: &str) -> Result<Vec<Phase>> {
         .into_keys()
         .map(Phase::Present)
         .collect();
+    let mut built = std::collections::BTreeSet::new();
     for step in plan(profile, variant)? {
         let config = &profile.repos[&step.repo].variants[&step.variant];
+        for (provider, artifact) in &config.requires_build {
+            if built.insert(provider.clone()) {
+                for index in 0..profile.repos[provider].artifacts[artifact].len() {
+                    result.push(Phase::Artifact {
+                        repo: provider.clone(),
+                        artifact: artifact.clone(),
+                        index,
+                    });
+                }
+            }
+        }
         for index in 0..config.build.len() {
             result.push(Phase::Build {
                 repo: step.repo.clone(),
@@ -254,6 +319,92 @@ mod reload_tests {
             phases(&p, "dev")
                 .unwrap()
                 .contains(&Phase::Launch("api".into()))
+        );
+    }
+}
+
+#[cfg(test)]
+mod artifact_tests {
+    use super::*;
+    #[test]
+    fn artifact_requirement_is_distinct_and_conflicts_fail_statically() {
+        let mut profile = Profile::parse(include_str!("../../../examples/artifact.toml")).unwrap();
+        validate_all(&profile).unwrap();
+        let phases = phases(&profile, "dev").unwrap();
+        let artifact = phases
+            .iter()
+            .position(|p| matches!(p, Phase::Artifact { repo, .. } if repo == "schemas"))
+            .unwrap();
+        let consumer = phases
+            .iter()
+            .position(|p| matches!(p, Phase::Launch(repo) if repo == "api"))
+            .unwrap();
+        assert!(artifact < consumer);
+        assert_eq!(plan(&profile, "dev").unwrap().len(), 1);
+        assert!(profile.repos["schemas"].variants.is_empty());
+        let source = include_str!("../../../examples/artifact.toml");
+        let extra = r#"
+[repos.other]
+path="other"
+[repos.other.variants.dev]
+command={argv=["must-not-run"]}
+requires_build={schemas="other"}
+"#;
+        profile = Profile::parse(
+            &(source
+                .replace("api = \"dev\"", "api = \"dev\"\nother = \"dev\"")
+                .replace(
+                    "artifacts = { client =",
+                    "artifacts = { other = [{ argv = [\"must-not-run\"] }], client =",
+                )
+                + extra),
+        )
+        .unwrap();
+        assert!(
+            validate_all(&profile)
+                .unwrap_err()
+                .to_string()
+                .contains("profile variant dev")
+        );
+        assert!(
+            plan(&profile, "dev")
+                .unwrap_err()
+                .to_string()
+                .contains("artifact conflict")
+        );
+    }
+}
+
+#[cfg(test)]
+mod shared_artifact_tests {
+    use super::*;
+    #[test]
+    fn reload_rebuilds_every_consumer_of_a_shared_artifact() {
+        let source = include_str!("../../../examples/artifact.toml")
+            .replace("api = \"dev\"", "api = \"dev\"\nother = \"dev\"");
+        let source = source
+            + r#"
+[repos.other]
+path="other"
+[repos.other.variants.dev]
+command={argv=["never-run"]}
+requires_build={schemas="client"}
+"#;
+        let mut profile = Profile::parse(&source).unwrap();
+        profile
+            .variants
+            .get_mut("dev")
+            .unwrap()
+            .insert("other".into(), "dev".into());
+        let affected = affected(
+            &profile,
+            "dev",
+            &std::collections::BTreeSet::from(["api".into()]),
+        )
+        .unwrap();
+        assert_eq!(
+            affected.iter().map(|s| s.repo.as_str()).collect::<Vec<_>>(),
+            ["api", "other"]
         );
     }
 }

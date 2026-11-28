@@ -1,5 +1,5 @@
+use crate::runtime::Runtime as Engine;
 use anyhow::Result;
-use lcd_engine::Engine;
 use lcd_profile::Profile;
 use lcd_store::Generation;
 use std::path::{Path, PathBuf};
@@ -83,6 +83,7 @@ impl EnvironmentContext {
             cwd.join(path)
         };
         let canonical = absolute.canonicalize().unwrap_or(absolute);
+        let mut candidates = Vec::new();
         if let Ok(entries) = std::fs::read_dir(home.join("data")) {
             for entry in entries.flatten() {
                 if let Some(key) = entry
@@ -95,13 +96,28 @@ impl EnvironmentContext {
                     };
                     saved.desired_variant = variant.map(str::to_string);
                     if saved.engine.profile_path == canonical
-                        && cwd.starts_with(&saved.engine.root)
                         && saved.engine.request("status").is_ok()
                     {
-                        return Ok(saved);
+                        candidates.push(saved);
                     }
                 }
             }
+        }
+        if candidates.len() > 1 {
+            let local: Vec<_> = candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| cwd.starts_with(&c.engine.root))
+                .map(|(i, _)| i)
+                .collect();
+            anyhow::ensure!(
+                local.len() == 1,
+                "multiple live workspaces match this profile; specify --environment"
+            );
+            return Ok(candidates.remove(local[0]));
+        }
+        if let Some(saved) = candidates.pop() {
+            return Ok(saved);
         }
         Self::resolve(path, cwd, home, variant)
     }

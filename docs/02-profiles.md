@@ -36,6 +36,12 @@ path = "schemas"
 
 `requires_present` checks a repo directory but never selects variants or runs that repo's prerequisites/build/start commands. A source-only repo may omit `variants`. Runtime `dependencies` still require explicit variant selections. If a presence-required repo is independently selected to run, that selection still applies. Presence alone does not watch files. A managed consumer can declare `watch_inputs = { source_repo = ["src"] }` for a repository named in its `requires_present` or runtime `dependencies`; this never starts or builds a presence-only provider. See [the complete compiled example](../examples/compiled.toml).
 
+## Build artifacts without starting their provider
+
+Use `requires_build = { schemas = "client" }` on a consumer variant and a named `repos.schemas.artifacts.client` command array on its provider. The provider needs no service variants: lcd runs its prerequisites, acquires its mutation lease and builds the artifact before the consumer. Conflicting artifact selections fail static validation. Providers are build-only in the selected profile variant; use ordinary variant `build` steps for a selected service.
+
+Managed restarts rerun required artifact builds. Rebuilding a shared artifact restarts all its consumers and their runtime dependent closure. Source watching is explicit through `watch_inputs`; exclude generated outputs. See [the artifact-only example](../examples/artifact.toml).
+
 ## Command arguments and timeouts
 
 Commands use `argv` arrays, optional `env` overrides, and `timeout_secs` (default 30 for finite commands). No shell interpolation is implicit. Service commands run until stopped; their timeout field is not a service lifetime. Readiness commands retry until their deadline. Repos without readiness commands report running, not verified application health.

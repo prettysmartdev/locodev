@@ -1,4 +1,5 @@
 mod buffer;
+mod drafts;
 mod input;
 #[cfg(test)]
 pub(crate) use input::shortcut;
@@ -42,6 +43,10 @@ struct Refresh {
     history: String,
 }
 enum Finished {
+    Draft {
+        group: String,
+        text: Result<String, String>,
+    },
     Command {
         id: u64,
         revision: u64,
@@ -64,6 +69,9 @@ pub fn run(mut app: Application) -> Result<()> {
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "TUI requires a terminal; use lcd status or lcd plan in scripts"
     );
+    let drafts = drafts::Drafts::new();
+    let mut deferred = None;
+    let mut detaching = false;
     enable_raw_mode()?;
     let _restore = Restore;
     execute!(io::stdout(), EnterAlternateScreen)?;
@@ -89,6 +97,20 @@ pub fn run(mut app: Application) -> Result<()> {
         }
         for done in done_rx.try_iter() {
             match done {
+                Finished::Draft { group, text } => {
+                    s.active.remove(&0);
+                    match text {
+                        Ok(text) => {
+                            s.modal = Modal::GitEditor {
+                                group,
+                                text,
+                                cursor: 0,
+                            }
+                        }
+                        Err(e) => s.output.append(&e),
+                    }
+                }
+
                 Finished::Command {
                     id,
                     revision,
@@ -251,23 +273,58 @@ pub fn run(mut app: Application) -> Result<()> {
                 let _ = tx.send((revision, result));
             });
         }
+        if detaching && drafts.idle() {
+            if let Some(error) = drafts.error() {
+                s.output.append(&error);
+                detaching = false;
+            } else {
+                break;
+            }
+        }
+        s.draft_status = drafts.error().unwrap_or_else(|| {
+            if drafts.idle() {
+                "saved".into()
+            } else {
+                "saving".into()
+            }
+        });
         terminal.draw(|f| render::draw(f, &mut s))?;
-        if !event::poll(Duration::from_millis(30))? {
-            continue;
-        }
-        let Event::Key(key) = event::read()? else {
-            continue;
+        let action = if deferred.is_some() && drafts.idle() {
+            if let Some(error) = drafts.error() {
+                s.output.append(&error);
+                deferred = None;
+                None
+            } else {
+                deferred.take()
+            }
+        } else {
+            if !event::poll(Duration::from_millis(30))? {
+                continue;
+            }
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind != KeyEventKind::Press {
+                continue;
+            }
+            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+            if ctrl && matches!(key.code, KeyCode::Char('q' | 'c')) {
+                detaching = true;
+                s.output.append("Saving drafts before detach…\n");
+                continue;
+            }
+            let action = input::handle(key, &mut s, &app, &done_tx, &drafts);
+            if matches!(&action, Some(Command::Git { action, .. }) if action == "save")
+                && !drafts.idle()
+            {
+                deferred = action;
+                None
+            } else {
+                action
+            }
         };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl && matches!(key.code, KeyCode::Char('q' | 'c')) {
-            break;
-        }
-        let action = input::handle(key, &mut s, &app, &done_tx);
         if let Some(command) = action {
-            if s.busy() && !matches!(command, Command::Down) {
+            if s.busy() && !matches!(command, Command::Down | Command::Cancel { .. }) {
                 s.output
                     .append("Busy; Ctrl+D cancels/down, Ctrl+Q detaches.\n");
                 continue;

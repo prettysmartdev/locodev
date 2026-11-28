@@ -9,9 +9,30 @@ pub struct PullRequestDraft<'a> {
     pub body: &'a str,
     pub draft: bool,
 }
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestEvidence {
+    pub url: String,
+    pub state: PullRequestState,
+    pub body: String,
+    pub head_ref_oid: String,
+}
+#[derive(Debug, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum PullRequestState {
+    Open,
+    Closed,
+    Merged,
+}
 pub trait GitHost: Send + Sync {
     fn authenticate(&self, path: &Path) -> Result<()>;
-    fn find_prs(&self, path: &Path, origin: &str, head: &str, base: &str) -> Result<Vec<String>>;
+    fn find_prs(
+        &self,
+        path: &Path,
+        origin: &str,
+        head: &str,
+        base: &str,
+    ) -> Result<Vec<PullRequestEvidence>>;
     fn create_pr(&self, path: &Path, draft: PullRequestDraft<'_>) -> Result<String>;
     fn read_body(&self, path: &Path, url: &str) -> Result<String>;
     fn update_body(&self, path: &Path, url: &str, body: &str) -> Result<()>;
@@ -32,31 +53,30 @@ impl<T: GhRunner> GitHost for T {
         self.execute(path, &["auth", "status"])?;
         Ok(())
     }
-    fn find_prs(&self, path: &Path, origin: &str, head: &str, base: &str) -> Result<Vec<String>> {
-        Ok(self
-            .execute(
-                path,
-                &[
-                    "pr",
-                    "list",
-                    "--repo",
-                    &host_repo(origin)?,
-                    "--head",
-                    head,
-                    "--base",
-                    base,
-                    "--state",
-                    "all",
-                    "--json",
-                    "url",
-                    "--jq",
-                    ".[].url",
-                ],
-            )?
-            .lines()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect())
+    fn find_prs(
+        &self,
+        path: &Path,
+        origin: &str,
+        head: &str,
+        base: &str,
+    ) -> Result<Vec<PullRequestEvidence>> {
+        Ok(serde_json::from_str(&self.execute(
+            path,
+            &[
+                "pr",
+                "list",
+                "--repo",
+                &host_repo(origin)?,
+                "--head",
+                head,
+                "--base",
+                base,
+                "--state",
+                "all",
+                "--json",
+                "url,state,headRefOid,body",
+            ],
+        )?)?)
     }
     fn create_pr(&self, path: &Path, draft: PullRequestDraft<'_>) -> Result<String> {
         let body = crate::git::body_file(draft.body)?;

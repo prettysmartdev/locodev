@@ -31,24 +31,15 @@ impl Leases {
     }
 }
 impl Engine {
-    pub(crate) fn leases(&self, service: bool) -> Result<Leases> {
-        self.acquire_leases(service, false)
-    }
-    pub(crate) fn safe_test_leases(&self) -> Result<Leases> {
-        self.acquire_leases(false, true)
-    }
-    /// Managed Git shares worktree exclusion with lifecycle operations and also
-    /// serializes refs/index metadata across linked worktrees.
-    pub fn git_leases(&self) -> Result<Leases> {
-        self.acquire_leases(false, false)
-    }
-    fn acquire_leases(&self, service: bool, safe: bool) -> Result<Leases> {
+    pub fn acquire_leases(
+        &self,
+        repositories: &[PathBuf],
+        service: bool,
+        safe: bool,
+    ) -> Result<Leases> {
         let mut paths = BTreeSet::new();
-        for step in plan(&self.profile, &self.variant)? {
-            let mut path = self
-                .root
-                .join(&self.profile.repos[&step.repo].path)
-                .canonicalize()?;
+        for repository in repositories {
+            let mut path = repository.canonicalize()?;
             let git = observations::execute(
                 &Command {
                     argv: vec!["git".into(), "rev-parse".into(), "--show-toplevel".into()],
@@ -92,7 +83,7 @@ impl Engine {
                 .write(true)
                 .open(base.with_extension("operation.lock"))?;
             if service || safe {
-                FileExt::try_lock_shared(&operation)?;
+                FileExt::try_lock_shared(&operation).with_context(|| format!("repository {} busy with a mutation; wait for completion or cancel the operation", path.display()))?;
             } else {
                 operation.try_lock_exclusive().with_context(|| format!("repository {} busy; owner: {}. Plan: stop the owning environment, run the operation, then restart; lcd never stops services implicitly", path.display(), fs::read_to_string(base.with_extension("owner")).unwrap_or_else(|_| "temporary operation".into())))?;
             }
@@ -170,7 +161,7 @@ impl Engine {
             .join("data")
             .join(format!("{}-{}.ownership", self.key, self.generation()))
     }
-    pub(crate) fn journal_child(&self, repo: &str, pid: u32, cwd: &Path) -> Result<()> {
+    pub fn journal_child(&self, repo: &str, pid: u32, cwd: &Path) -> Result<()> {
         // Diagnostic evidence only. This implementation never adopts/signals persisted PIDs.
         #[cfg(target_os = "linux")]
         let identity = fs::read_to_string(format!("/proc/{pid}/stat"))
@@ -242,10 +233,10 @@ command={{argv=["sleep","60"]}}
         crate::git::run(&path, &["worktree", "add", "-b", "other", "../b"]).unwrap();
         let a = engine(dir.path(), "a.toml", "a");
         let b = engine(dir.path(), "b.toml", "b");
-        let first = a.git_leases().unwrap();
-        assert!(b.git_leases().is_err());
+        let first = a.acquire_leases(&[a.root.join("a")], false, false).unwrap();
+        assert!(b.acquire_leases(&[b.root.join("b")], false, false).is_err());
         drop(first);
-        assert!(b.git_leases().is_ok());
+        assert!(b.acquire_leases(&[b.root.join("b")], false, false).is_ok());
     }
     #[test]
     fn aliases_conflict_disjoint_proceed_and_loss_never_allows_takeover() {
@@ -256,23 +247,27 @@ command={{argv=["sleep","60"]}}
         let a = engine(temp.path(), "a.toml", "a");
         let alias = engine(temp.path(), "alias.toml", "alias");
         let b = engine(temp.path(), "b.toml", "b");
-        let mut live = a.leases(true).unwrap();
-        assert!(alias.leases(true).is_err());
-        assert!(b.leases(false).is_ok());
+        let mut live = a.acquire_leases(&[a.root.join("a")], true, false).unwrap();
+        assert!(
+            alias
+                .acquire_leases(&[alias.root.join("alias")], true, false)
+                .is_err()
+        );
+        assert!(b.acquire_leases(&[b.root.join("b")], false, false).is_ok());
         // A lock alone is insufficient evidence for safe tests; a live socket is required.
-        assert!(a.safe_test_leases().is_err());
+        assert!(a.acquire_leases(&[a.root.join("a")], false, true).is_err());
         live.release().unwrap();
         drop(live);
-        let lost = a.leases(true).unwrap();
+        let lost = a.acquire_leases(&[a.root.join("a")], true, false).unwrap();
         drop(lost); // crash: lock gone, durable fence remains
         assert!(
             alias
-                .leases(true)
+                .acquire_leases(&[alias.root.join("alias")], true, false)
                 .err()
                 .unwrap()
                 .to_string()
                 .contains("unknown/unowned")
         );
-        assert!(a.safe_test_leases().is_err());
+        assert!(a.acquire_leases(&[a.root.join("a")], false, true).is_err());
     }
 }

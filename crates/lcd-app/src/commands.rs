@@ -5,6 +5,9 @@ pub enum Command {
         group: String,
         input: String,
     },
+    Cancel {
+        operation: i64,
+    },
     Validate,
     Preview,
     Apply {
@@ -92,11 +95,16 @@ pub const CATALOGUE: &[CommandInfo] = &[
         name: "open",
         arguments: &["repo", "name"],
     },
+    CommandInfo {
+        name: "cancel",
+        arguments: &["operation"],
+    },
 ];
 impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Git { .. } => "git",
+            Self::Cancel { .. } => "cancel",
             Self::Preview => "preview",
             Self::Apply { .. } => "apply",
             Self::Validate => "validate",
@@ -123,7 +131,7 @@ impl Command {
         let required = match name {
             "git" => 3,
             "open" => 2,
-            "apply" => 1,
+            "apply" | "cancel" => 1,
             "logs" => 0,
             _ => 0,
         };
@@ -136,6 +144,9 @@ impl Command {
                 action: args[0].clone(),
                 group: args[1].clone(),
                 input: args[2].clone(),
+            },
+            "cancel" => Self::Cancel {
+                operation: args[0].parse()?,
             },
             "validate" => Self::Validate,
             "preview" => Self::Preview,
@@ -185,6 +196,7 @@ impl Command {
                 field(group);
                 field(input);
             }
+            Self::Cancel { operation } => field(&operation.to_string()),
             Self::Apply { generation } => field(generation),
             Self::Open { repo, name } => {
                 field(repo);
@@ -233,6 +245,7 @@ mod identity_tests {
                 "git" => vec!["show".into(), "group".into(), "".into()],
                 "open" => vec!["api".into(), "web".into()],
                 "apply" => vec!["review".into()],
+                "cancel" => vec!["1".into()],
                 _ => vec![],
             };
             let command = Command::from_arguments(info.name, &args).unwrap();

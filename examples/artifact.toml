@@ -1,0 +1,23 @@
+# One service consumes a generated artifact from a checkout with no service variants.
+schema = 1
+name = "artifact-consumer"
+default_variant = "dev"
+
+[variants.dev]
+api = "dev"
+
+[repos.api]
+path = "api"
+
+[repos.api.variants.dev]
+requires_build = { schemas = "client" }
+build = [{ argv = ["cargo", "build"], timeout_secs = 120 }]
+command = { argv = ["./target/debug/api"] }
+reload = "restart"
+watch = ["src"]
+watch_inputs = { schemas = ["src"] }
+watch_exclude = ["generated", "target"]
+
+[repos.schemas]
+path = "schemas"
+artifacts = { client = [{ argv = ["./generate-client"], timeout_secs = 60 }] }
