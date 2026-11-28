@@ -77,3 +77,84 @@ fn line(text: &str, color: bool) {
     }
     let _ = io::stderr().flush();
 }
+
+/// Inline per-repository authoring; every completed line is retained on disk.
+pub fn edit_git(app: &Application, id: &str) -> anyhow::Result<Command> {
+    use anyhow::ensure;
+    ensure!(
+        io::stdin().is_terminal(),
+        "git edit needs a terminal; scripts use git save GROUP with a TOML document argument"
+    );
+    let mut group: lcd_app::GitGroup = toml::from_str(&app.git_draft(id)?)?;
+    fn line(prompt: &str) -> anyhow::Result<String> {
+        print!("{prompt}");
+        io::stdout().flush()?;
+        let mut line = String::new();
+        anyhow::ensure!(
+            io::stdin().read_line(&mut line)? != 0,
+            "editor detached; draft retained"
+        );
+        Ok(line.trim_end_matches(['\r', '\n']).into())
+    }
+    for index in 0..group.repos.len() {
+        println!("Repository {}", group.repos[index].repo);
+        println!(
+            "{}",
+            app.execute(
+                Command::Git {
+                    action: "inspect".into(),
+                    group: group.repos[index].repo.clone(),
+                    input: String::new()
+                },
+                |_| {}
+            )?
+            .text
+        );
+        for field in ["branch", "base", "files", "message", "title", "body"] {
+            println!(
+                "{field}: enter replacement; an empty line keeps the current value. Use TOML save for filenames containing newlines."
+            );
+            let value = line("> ")?;
+            if value.is_empty() {
+                continue;
+            }
+            match field {
+                "branch" => group.repos[index].branch = value,
+                "base" => group.repos[index].base = value,
+                "files" => group.repos[index].files = value.split(',').map(str::to_owned).collect(),
+                "title" => group.repos[index].title = value,
+                "message" | "body" => {
+                    let target = if field == "body" {
+                        &mut group.repos[index].body
+                    } else {
+                        &mut group.repos[index].message
+                    };
+                    *target = value;
+                    app.save_git_draft(id, &toml::to_string_pretty(&group)?)?;
+                    println!("Continue multiline text; a line containing only . ends this field.");
+                    loop {
+                        let value = line("… ")?;
+                        if value == "." {
+                            break;
+                        }
+                        let target = if field == "body" {
+                            &mut group.repos[index].body
+                        } else {
+                            &mut group.repos[index].message
+                        };
+                        target.push('\n');
+                        target.push_str(&value);
+                        app.save_git_draft(id, &toml::to_string_pretty(&group)?)?;
+                    }
+                }
+                _ => unreachable!(),
+            }
+            app.save_git_draft(id, &toml::to_string_pretty(&group)?)?;
+        }
+    }
+    Ok(Command::Git {
+        action: "save".into(),
+        group: id.into(),
+        input: toml::to_string_pretty(&group)?,
+    })
+}

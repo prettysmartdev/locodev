@@ -62,7 +62,12 @@ command={{argv=["sleep","60"]}}
         calls: Mutex::new(vec![]),
         browser_fails: fail,
     });
-    let app = Application::new(context, fake.clone(), fake.clone());
+    let app = Application::new(
+        context,
+        fake.clone(),
+        fake.clone(),
+        Arc::new(lcd_engine::gh::SystemGitHost),
+    );
     (dir, app, fake)
 }
 #[test]

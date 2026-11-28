@@ -1,5 +1,6 @@
 //! Transactional history. Historical observations never establish live ownership.
 pub mod evidence;
+pub mod groups;
 use rusqlite::{Connection, Error, ErrorCode, OptionalExtension, Transaction, params};
 use std::{fmt, path::Path, time::Duration};
 
@@ -145,7 +146,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 3 {
+        if version > 4 {
             return Err(StoreError {
                 kind: Failure::Migration,
                 detail: format!("unsupported schema {version}; use a compatible lcd version"),
@@ -174,6 +175,11 @@ impl Store {
             tx.execute_batch(
                 "ALTER TABLE requests ADD COLUMN payload TEXT; PRAGMA user_version=3;",
             )?;
+            tx.commit()?;
+        }
+        if version < 4 {
+            let tx = db.transaction()?;
+            tx.execute_batch("CREATE TABLE git_groups (environment TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL, document TEXT NOT NULL, editor TEXT, PRIMARY KEY(environment,id)); PRAGMA user_version=4;")?;
             tx.commit()?;
         }
         db.pragma_update(None, "journal_mode", "WAL")?;

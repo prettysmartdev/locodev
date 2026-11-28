@@ -7,6 +7,11 @@ pub enum Modal {
     #[default]
     None,
     Palette(usize),
+    GitEditor {
+        group: String,
+        text: String,
+        cursor: usize,
+    },
     Input {
         action: String,
         fields: Vec<String>,

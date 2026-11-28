@@ -1,6 +1,6 @@
 # locodev work items
 
-Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Items 0001, 0007, 0004, 0002 and 0008 are complete; 0003 is in progress: payload-aware retry identity is complete, and its Git workflow checkpoints remain planned. Completion evidence is recorded in each item.
+Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. All six items (0001, 0007, 0004, 0002, 0008 and 0003) are complete. Completion evidence is recorded in each item.
 
 Local files are awman's task source. Copy [0000-template.md](0000-template.md) for new tasks. IDs are stable; implementation order follows dependencies, not numeric order. Complete each checkpoint with focused verification before proceeding. Run `make check` for code changes and proportionate checks for documentation-only work.
 
@@ -13,7 +13,7 @@ Local files are awman's task source. Copy [0000-template.md](0000-template.md) f
 | 3 | [0004 — Lifecycle, ownership and recovery (complete)](0004-responsive-lifecycle.md) | 0001, 0007 | Cancellation, repository leases, operation compatibility, profile generations and verified crash recovery |
 | 4 | [0002 — Builds and dependency-aware reload (complete)](0002-reload-observability.md) | 0001, 0004, 0007 | Build/presence/runtime requirements, bounded change detection, source watches, debounce and affected-dependent rebuild/restart |
 | 5 | [0008 — Complete terminal experience (complete)](0008-terminal-experience.md) | 0001, 0002, 0004, 0007 | CLI/TUI parity, role/build progress, scrolling/search, command palette and generation/recovery controls |
-| 6 | [0003 — Coordinated Git](0003-coordinated-git.md) | 0001, 0004, 0007 | Shared/per-repo branches, commit/PR editors, recoverable group pushes and linked draft PRs |
+| 6 | [0003 — Coordinated Git (complete)](0003-coordinated-git.md) | 0001, 0004, 0007 | Shared/per-repo branches, commit/PR editors, recoverable group pushes and linked draft PRs |
 
 This is a valid default sequence. Git does not need to wait for all terminal polish; its inline editors are part of 0003. Each item owns a coherent subsystem, with checkpoints so it can be implemented in reviewable changes. Combining these further would couple application/storage, process safety, filesystem scheduling, rendering and remote Git effects into overly broad tasks.
 
@@ -27,10 +27,10 @@ Baseline: fetched `origin/main` at `f27df6aa538eea6db8256ca2f9c268507e46f004`, i
 | 0007 | `lcd-engine/logs`, `observations`, store evidence; rotation/gap/sanitization/freshness tests | Complete; rendering refinements remain in 0008 |
 | 0004 | Independent `control` worker, cancellable captures, `leases`, `generation`, conditional down and readiness handshake; lifecycle tests and lifecycle smoke | Complete; conservative manual recovery, not automatic adoption |
 | 0002 | `watch` bounded metadata scanner/debounce, pure `affected`/`phases`, selected-process reload and build tests | Complete; retry is a subsequent watched edit, not a separate retry command |
-| 0008 | Existing direct TUI dispatch, busy down, preview/apply and cursor logs; missing scrolling/search, palette, interactive variant selection and structured live rendering | Ready to start; default next item |
-| 0003 | Local Git diagnostics and custom pull exist; managed Git/group drafts/push/PR workflows do not | Ready to start independently of 0008 |
+| 0008 | Shared presentation, palette, scrolling/search, variant preview/apply and terminal smoke | Complete |
+| 0003 | Shared Git group commands, durable drafts/workers, common metadata leases, reviewed commits, partial pushes and linked draft PRs; local-origin and fake-gh regressions | Complete; whole-file selection and explicit manual recovery for unsupported states |
 
-Each remaining item now names concrete implementation checkpoints, shared API extensions and regression coverage. 0008 owns the typed presentation boundary needed to render existing policy; it must preserve down-as-cancellation and manual recovery. 0003 owns shared-Git-directory exclusion, payload-aware retry identity, durable Git execution/drafts and inline editors. It must preserve the existing explicit shutdown requirement for unsafe mutations; there is no watcher pause API to assume.
+Each item retains its original implementation checkpoints and completion evidence. 0008 owns the typed presentation boundary needed to render existing policy; it must preserve down-as-cancellation and manual recovery. 0003 owns shared-Git-directory exclusion, payload-aware retry identity, durable Git execution/drafts and inline editors. It must preserve the existing explicit shutdown requirement for unsafe mutations; there is no watcher pause API to assume.
 
 Completed items retain their original contracts and completion evidence. Their old deficiency paragraphs are labelled historical; they are not requests to reimplement shipped behavior. Artifact-only provider builds are not a shipped schema capability or an added acceptance criterion in this review; the implemented build contract is ordered builds on selected service variants, separate from presence checks and explicit source watches.
 
@@ -55,7 +55,7 @@ Verification for this review: source/test/document cross-checks, local link/refe
 | Read-only log attachment instead of stdin/PTY | Intentional contract, preserved by 0007; no implicit PTY feature request |
 | Scrolling, command discovery, per-repo roles/build progress and complete frontend parity | 0008 complete |
 | Reconnection during pending work and recovered stream/generation state | 0001 journal, 0004 ownership, 0007 streams, 0008 UI |
-| Coordinated Git operations and shared Git metadata exclusion | 0003 planned |
+| Coordinated Git operations and shared Git metadata exclusion | 0003 complete |
 | Payload-aware retry identity and legacy request migration | 0003 prerequisite complete |
 | Keeping static validation and profile-authoring skill aligned with schema | 0001 shared validator contract, 0002 dependency/build rules, 0004 profile generations; each schema change updates skills/locodev and examples |
 

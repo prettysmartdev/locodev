@@ -1,7 +1,7 @@
 # Work Item: Feature
 
 Title: Coordinated Git changes, group push and linked draft PRs
-Status: in progress — payload-aware retry prerequisite complete; Git workflow checkpoints remain planned
+Status: complete — coordinated Git workflow and bounded recovery implemented
 Depends on: 0001, 0004, 0007
 
 ## Summary
@@ -18,6 +18,42 @@ As a developer changing interconnected repos, I want one shared branch name with
 - Propose one shared branch name for repositories with changes, editable per repo. Validate with git check-ref-format before mutation.
 - PRs are drafts by default and link sibling PRs. Title and body authoring are available inline in both terminal interfaces.
 - The bootstrap deferral is historical; this is now a remaining implementation item with complete prerequisites. Do not add placeholder commands.
+
+## Completion evidence
+
+The shared `git ACTION GROUP INPUT` contract now implements inspect, prepare, durable inline edit/save, show, reviewed commit, resumable push, draft PR creation and independent sibling-link updates. [Executable usage and recovery](../coordinated-git.md) documents script inputs, CLI multiline prompts, the TUI document editor, explicit revision submission and supported restrictions.
+
+- Schema 4 stores revision-checked groups and incomplete editor drafts outside ordinary journal pruning (128 groups/environment, 1 MiB/document). Schema-2/3 migration regressions preserve prior operations and unknown-payload semantics.
+- Exact bounded Git capture and whole-file preflight retain canonical paths, source branches, HEAD, index/worktree fingerprints, selected trees and destinations. Temporary-index planning does not alter staging. Native `commit --only` preserves unrelated staging; literals include leading hyphens and newlines. Partially staged selections and unstaged new files require explicit manual preparation.
+- Common Git-directory locks extend existing worktree/operation exclusion. Detached workers retain immutable context and persist acceptance before acknowledgement, phases, per-repo outcomes and errors. Git children inherit mutation locks so frontend/worker loss cannot grant concurrent mutation while an owned child still runs. Unsafe operations retain explicit down/run/up policy.
+- Commit trailers plus exact parent/tree/branch/message checks reconcile missing commit responses. Push retries inspect remote refs and skip confirmed successes; upstream configuration follows confirmed pushes. PR retries discover repository/head/base identity before creation. Fakeable gh calls use argument arrays and private body files, default to drafts and reread current bodies for owned-section link replacement.
+- CLI and TUI use the same catalogue, typed command and payload fingerprint. TUI text survives detach even while TOML is incomplete; CLI authoring saves completed lines. Group progress is rendered in shared operation output. No profile schema extensions or automatic stash/reset/rebase/force-push were introduced.
+
+Verification on Linux: `make check` passes all 73 tests, `cargo build --workspace --locked` passes, and `git diff --check` passes. Git tests cover two local bare origins with one rejected push, retained staging/untracked files, changed reviews, partial staging, lost commit/push/PR responses, fake-gh title/body fidelity and retryable sibling links, linked-worktree exclusion, migration/capacity/CAS, bounded exact captures and command parity. `scripts/git-smoke.py` checks detached real-binary execution and multiline TUI draft detach/reconnect/submit; `scripts/terminal-smoke.py` checks the existing terminal lifecycle. Tests never contact real Git/PR services.
+
+Explicit limitations: selection is whole-file; unresolved histories, hooks that alter reviewed trees and unsupported origins require manual reconciliation. Effects freeze group drafts; changed selections use a new group. Git/gh calls have finite budgets and fail closed on capture overflow. There is no automatic group eviction at capacity. PR body updates have gh's ordinary concurrent-edit semantics rather than a remote atomic compare-and-swap. These restrictions are documented in the executable workflow, not hidden recovery actions.
+
+## Follow-up: dependency-ordered submission and CI lock regression
+
+Grouped effects use the existing runtime plan rather than editable document order. PR submission confirms dependency PR URLs before opening dependents and includes those links in the initial body. Failure or response loss blocks dependent submission until retry reconciles the dependency; unrelated repos continue. Existing dependent bodies preserve external edits. Regression coverage includes reversed document order, initial-body links, rejected/lost dependency responses, existing PRs, transitive dependencies through omitted repos and presence-only requirements.
+
+The failed macOS push job (`141030493627`) reported `cancellation_before_launch_has_no_effects`: immediate `down` could still find the environment lock busy. Environment lock guards now explicitly unlock before closing, so a descriptor duplicated by a concurrent fork cannot extend ownership after supervisor cleanup. A deterministic duplicate-descriptor regression covers this lifetime, without adding sleeps or weakening the lifecycle assertion. Follow-up validation: `make check` (78 tests), workspace build, Git editor/worker smoke and `git diff --check` pass on Linux.
+
+## Architecture boundary review
+
+The Git implementation was audited against the grand architecture and refactored without changing CLI grammar, request fingerprints or schema-4 documents:
+
+- Shared Group/Repo records and persistence serialization moved to `lcd-store/groups`.
+- Pure subset/dependency traversal moved to `lcd-plan/subset`; its tests use nonexistent paths and commands without executing anything.
+- Git command construction, selection evidence, temporary indexes and commit files moved behind `lcd-engine/git::Repository` and the Git evidence functions. Auth/discovery/create/body operations use the typed `lcd-engine/gh::GitHost` interface; the raw executable boundary remains separately fakeable.
+- Generic detach/handoff/reaping moved to `lcd-engine/detached`. Binary wiring builds the internal worker invocation and injects concrete adapters. Application-owned acceptance policy consumes a narrow worker handle and typed durable state.
+- Group ordering, reviewed-state comparisons, mutation compatibility, reconciliation, draft defaults, dependency blocking and owned-link policy remain in `lcd-app`. Frontends collect/edit input and render results; no retry or recovery policy moved into either frontend.
+
+The existing local-origin, fake-gh, lost-response, dependency-order and terminal regressions verify the refactor. New tests cover typed store round trips/corruption and durable worker acceptance; adapter injection is retained through reconnect, variant selection and apply. Validation: `make check` (80 tests), workspace build, Git/editor and terminal smoke tests, and `git diff --check` pass on Linux. Cargo metadata confirms only downward workspace dependencies; `lcd-plan` depends only on `lcd-profile`, and `lcd-store` has no dependency on other workspace crates.
+
+## Historical baseline and implementation plan
+
+The sections below preserve the original baseline and checkpoints; the completion evidence above supersedes their planned-status wording.
 
 ## Current baseline (reviewed at f27df6a)
 
