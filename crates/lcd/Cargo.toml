@@ -8,6 +8,7 @@ license.workspace = true
 anyhow.workspace = true
 lcd-profile = { path = "../lcd-profile" }
 lcd-plan = { path = "../lcd-plan" }
+lcd-app = { path = "../lcd-app" }
 lcd-engine = { path = "../lcd-engine" }
 clap.workspace = true
 ratatui.workspace = true

@@ -1,11 +1,11 @@
-use crate::{Args, child_command, safe_text};
+use crate::safe_text;
 use anyhow::{Result, ensure};
 use crossterm::{
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use lcd_engine::Engine;
+use lcd_app::{Application, Command, Progress};
 use ratatui::{
     Terminal,
     backend::CrosstermBackend,
@@ -27,7 +27,8 @@ impl Drop for Restore {
         let _ = execute!(io::stdout(), LeaveAlternateScreen);
     }
 }
-pub fn run(engine: Engine, args: Args) -> Result<()> {
+pub fn run(app: Application) -> Result<()> {
+    let engine = app.context().engine();
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "TUI requires a terminal; use lcd status or lcd plan in scripts"
@@ -46,6 +47,7 @@ pub fn run(engine: Engine, args: Args) -> Result<()> {
     let mut outcome =
         String::from("Ready. Ctrl+U starts services; Ctrl+B open URL · ↑/↓ URL · Ctrl+Q detaches.");
     let mut refresh = Instant::now() - Duration::from_secs(2);
+    let mut event_cursor = app.snapshot().map_or(0, |snapshot| snapshot.cursor);
     let mut status_pending = false;
     let (status_tx, status_rx) = mpsc::channel();
     loop {
@@ -53,21 +55,33 @@ pub fn run(engine: Engine, args: Args) -> Result<()> {
             outcome = result;
             busy = false;
         }
-        if let Ok(result) = status_rx.try_recv() {
+        if let Ok((result, cursor)) = status_rx.try_recv() {
             status = result;
+            event_cursor = cursor;
             status_pending = false;
         }
         if refresh.elapsed() >= Duration::from_secs(1) && !status_pending {
-            let args = args.clone();
+            let app = app.clone();
             let tx = status_tx.clone();
             status_pending = true;
+            let cursor = event_cursor;
             thread::spawn(move || {
-                let result = child_command(&args).and_then(|mut c| Ok(c.arg("status").output()?));
-                let text = match result {
-                    Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
-                    Err(e) => e.to_string(),
+                let mut text = match app.execute(Command::Status, |_| {}) {
+                    Ok(response) => response.text,
+                    Err(error) => error.to_string(),
                 };
-                let _ = tx.send(text);
+                let cursor = match app.replay(cursor, 1024) {
+                    Ok(lcd_app::Replay::Events { cursor, .. }) => cursor,
+                    Ok(lcd_app::Replay::Resync(snapshot)) => {
+                        text.push_str("History cursor expired; resynchronized snapshot.\n");
+                        snapshot.cursor
+                    }
+                    Err(error) => {
+                        text += &format!("History replay unavailable: {error}\n");
+                        cursor
+                    }
+                };
+                let _ = tx.send((text, cursor));
             });
             refresh = Instant::now();
         }
@@ -110,7 +124,7 @@ pub fn run(engine: Engine, args: Args) -> Result<()> {
             let keep=areas[3].height.saturating_sub(2) as usize;
             let visible=log_lines[log_lines.len().saturating_sub(keep)..].join("\n");
             frame.render_widget(Paragraph::new(visible).block(Block::bordered().title("Live logs · attached")),areas[3]);
-            frame.render_widget(Paragraph::new("←/→ repo · Ctrl+U up · Ctrl+D down · Ctrl+P pull · Ctrl+T test · Ctrl+O doctor · Ctrl+S probe · Ctrl+V validate · Ctrl+B open URL · ↑/↓ URL · Ctrl+Q detach").wrap(Wrap{trim:true}).block(Block::default().borders(Borders::TOP)),areas[4]);
+            frame.render_widget(Paragraph::new("←/→ repo · Ctrl+U up · Ctrl+D down · Ctrl+P pull · Ctrl+T test · Ctrl+O doctor · Ctrl+S probe · Ctrl+V validate · Ctrl+L plan · Ctrl+B open URL · ↑/↓ URL · Ctrl+H commands · Ctrl+Q detach").wrap(Wrap{trim:true}).block(Block::default().borders(Borders::TOP)),areas[4]);
         })?;
         if event::poll(Duration::from_millis(100))?
             && let Event::Key(key) = event::read()?
@@ -121,50 +135,35 @@ pub fn run(engine: Engine, args: Args) -> Result<()> {
             if key.modifiers.contains(KeyModifiers::CONTROL) {
                 let action = match key.code {
                     KeyCode::Char('q') | KeyCode::Char('c') => break,
-                    KeyCode::Char('b') => {
-                        if let Some((_, url)) = urls.get(selected_url) {
-                            let url = url.clone();
-                            let tx = tx.clone();
-                            if !busy {
-                                busy = true;
-                                thread::spawn(move || {
-                                    let result = crate::open_url(&url);
-                                    let _ = tx.send(match result {
-                                        Ok(()) => format!("Opened {url}"),
-                                        Err(e) => format!("{e:#}"),
-                                    });
-                                });
-                            }
-                        }
+                    KeyCode::Char('b') => urls.get(selected_url).map(|(name, _)| Command::Open {
+                        repo: step.repo.clone(),
+                        name: name.clone(),
+                    }),
+                    KeyCode::Char('h') => {
+                        outcome = crate::command_help();
                         None
                     }
-                    KeyCode::Char('v') => Some("validate"),
-                    KeyCode::Char('u') => Some("up"),
-                    KeyCode::Char('d') => Some("down"),
-                    KeyCode::Char('p') => Some("pull"),
-                    KeyCode::Char('t') => Some("test"),
-                    KeyCode::Char('o') => Some("doctor"),
-                    KeyCode::Char('s') => Some("probe"),
+                    KeyCode::Char(key) => shortcut(key),
                     _ => None,
                 };
                 if let Some(action) = action
                     && !busy
                 {
                     busy = true;
-                    outcome = format!("{action} running …");
-                    let args = args.clone();
+                    outcome = format!("{} running …", action.name());
+                    let app = app.clone();
                     let tx = tx.clone();
                     thread::spawn(move || {
-                        let result =
-                            child_command(&args).and_then(|mut c| Ok(c.arg(action).output()?));
+                        let mut output = String::new();
+                        let result = app.execute(action, |event| {
+                            if let Progress::Message { text, .. } = event {
+                                output += &text;
+                                output.push('\n');
+                            }
+                        });
                         let text = match result {
-                            Ok(o) => format!(
-                                "{action}: {}\n{}{}",
-                                o.status,
-                                String::from_utf8_lossy(&o.stdout),
-                                String::from_utf8_lossy(&o.stderr)
-                            ),
-                            Err(e) => format!("{action}: {e:#}"),
+                            Ok(response) => format!("{output}{}", response.text),
+                            Err(error) => format!("{output}{error}"),
                         };
                         let _ = tx.send(text);
                     });
@@ -195,4 +194,18 @@ fn tail(path: &std::path::Path) -> Result<String> {
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     Ok(safe_text(&String::from_utf8_lossy(&bytes)))
+}
+
+pub(crate) fn shortcut(key: char) -> Option<Command> {
+    match key {
+        'v' => Some(Command::Validate),
+        'u' => Some(Command::Up),
+        'd' => Some(Command::Down),
+        'p' => Some(Command::Pull),
+        't' => Some(Command::Test),
+        'o' => Some(Command::Doctor),
+        's' => Some(Command::Probe),
+        'l' => Some(Command::Plan),
+        _ => None,
+    }
 }

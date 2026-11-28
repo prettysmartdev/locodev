@@ -1,6 +1,6 @@
 # locodev work items
 
-Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Items are planned, not completed; a documented implementation baseline does not close an item.
+Six implementation items cover the [desired architecture](../architecture/grand-architecture.md). They group closely coupled contracts while retaining bounded implementation checkpoints and all acceptance criteria. Item 0001 is complete; the remaining items are planned. Completion evidence is recorded in each item.
 
 Local files are awman's task source. Copy [0000-template.md](0000-template.md) for new tasks. IDs are stable; implementation order follows dependencies, not numeric order. Complete each checkpoint with focused verification before proceeding. Run `make check` for code changes and proportionate checks for documentation-only work.
 
@@ -8,7 +8,7 @@ Local files are awman's task source. Copy [0000-template.md](0000-template.md) f
 
 | Order | Work item | Depends on | Scope |
 | --- | --- | --- | --- |
-| 1 | [0001 — Shared commands and durable state](0001-command-lifecycle.md) | — | Application API, immutable context, direct frontend dispatch, storage boundary/migrations and operation/event journal |
+| 1 | [0001 — Shared commands and durable state (complete)](0001-command-lifecycle.md) | — | Application API, immutable context, direct frontend dispatch, storage boundary/migrations and operation/event journal |
 | 2 | [0007 — Logs and state observations](0007-bounded-logs.md) | 0001 | Log retention/rotation/backpressure/replay, typed probes, freshness and health/Git/toolchain evidence |
 | 3 | [0004 — Lifecycle, ownership and recovery](0004-responsive-lifecycle.md) | 0001, 0007 | Cancellation, repository leases, operation compatibility, profile generations and verified crash recovery |
 | 4 | [0002 — Builds and dependency-aware reload](0002-reload-observability.md) | 0001, 0004, 0007 | Build/presence/runtime requirements, bounded change detection, source watches, debounce and affected-dependent rebuild/restart |
@@ -21,8 +21,8 @@ This is a valid default sequence. Git does not need to wait for all terminal pol
 
 | Deficiency or temporary measure | Owner |
 | --- | --- |
-| TUI subprocess dispatch; main.rs launch/browser policy; implicit context | 0001 |
-| SQL in engine, append-only history, missing migrations/reconciled operation journal | 0001 |
+| Shared dispatch, immutable context and application-owned launch/browser policy | 0001 complete |
+| Storage boundary, migrations and bounded operation/event journal | 0001 complete; live orphan reconciliation remains in 0004 |
 | Blocked status/down during startup/build/reload; incomplete cancellation | 0004 |
 | Supervisor loss, stale ownership, escaped/daemonized services | 0004; report unsupported ownership rather than claiming unsafe cleanup |
 | Overlapping profiles; blanket refusal of pull/test while running | 0004; 0003 reuses its Git compatibility policy |
