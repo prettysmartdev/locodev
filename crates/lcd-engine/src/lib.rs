@@ -29,7 +29,9 @@ use std::{
 use watch::Watcher;
 
 mod control;
+pub mod detached;
 pub mod generation;
+pub mod gh;
 pub mod git;
 mod leases;
 mod ownership;

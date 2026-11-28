@@ -3,7 +3,7 @@ mod adapters;
 mod commands;
 mod context;
 mod git;
-pub use git::{GitHost, Group as GitGroup, SystemGitHost};
+pub use git::{GitHost, Group as GitGroup};
 mod view;
 pub use adapters::System;
 use anyhow::{Context, Result, ensure};
@@ -20,6 +20,9 @@ pub use view::{Preview, RepoState, RepoView, View};
 
 type Dispatch = (String, Option<PathBuf>, Option<Preview>, Option<String>);
 
+pub trait GitWorkerHandle: Send {
+    fn exited(&mut self) -> Result<Option<String>>;
+}
 pub trait ProcessAdapter: Send + Sync {
     fn launch_git(
         &self,
@@ -27,7 +30,7 @@ pub trait ProcessAdapter: Send + Sync {
         _group: &str,
         _phase: &str,
         _revision: i64,
-    ) -> Result<()> {
+    ) -> Result<Box<dyn GitWorkerHandle>> {
         anyhow::bail!("Git worker unavailable")
     }
     fn launch(&self, context: &EnvironmentContext) -> Result<()>;
@@ -83,12 +86,13 @@ impl Application {
         context: EnvironmentContext,
         process: Arc<dyn ProcessAdapter>,
         browser: Arc<dyn BrowserAdapter>,
+        git_host: Arc<dyn GitHost>,
     ) -> Self {
         Self {
             context: Arc::new(context),
             process,
             browser,
-            git_host: Arc::new(SystemGitHost),
+            git_host,
         }
     }
     pub fn with_git_host(mut self, host: Arc<dyn GitHost>) -> Self {
@@ -99,17 +103,21 @@ impl Application {
         let e = self.context.engine();
         let mut context = EnvironmentContext::saved(&e.home, &e.key)?;
         context.desired_variant = self.context.desired_variant.clone();
-        Ok(
-            Self::new(context, self.process.clone(), self.browser.clone())
-                .with_git_host(self.git_host.clone()),
-        )
+        Ok(Self::new(
+            context,
+            self.process.clone(),
+            self.browser.clone(),
+            self.git_host.clone(),
+        ))
     }
     pub fn reconnect_environment(&self, key: &str) -> Result<Self> {
         let context = EnvironmentContext::saved(&self.context.engine().home, key)?;
-        Ok(
-            Self::new(context, self.process.clone(), self.browser.clone())
-                .with_git_host(self.git_host.clone()),
-        )
+        Ok(Self::new(
+            context,
+            self.process.clone(),
+            self.browser.clone(),
+            self.git_host.clone(),
+        ))
     }
     pub fn context(&self) -> &EnvironmentContext {
         &self.context
@@ -327,7 +335,12 @@ impl Application {
                         "desired profile changed since review; run lcd preview again"
                     );
                     self.execute(Command::Down, ignore_progress as fn(Progress))?;
-                    let next = Self::new(desired, self.process.clone(), self.browser.clone());
+                    let next = Self::new(
+                        desired,
+                        self.process.clone(),
+                        self.browser.clone(),
+                        self.git_host.clone(),
+                    );
                     let response=next.execute(Command::Up, ignore_progress as fn(Progress)).with_context(|| format!("generation {id} failed after stopping {}; previous private snapshot retained; inspect logs and preview before retry", e.generation()))?;
                     return Ok((
                         response.text,

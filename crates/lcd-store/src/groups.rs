@@ -1,8 +1,31 @@
 //! Durable authored drafts and uncertain Git effects are never journal-pruned.
 use crate::*;
+mod model;
+pub use model::{Group, Repo};
 pub const MAX_GROUPS: i64 = 128;
 pub const MAX_DOCUMENT: usize = 1024 * 1024;
 impl Store {
+    pub fn load_group(&self, environment: &str, id: &str) -> Result<Option<Group>> {
+        self.git_group(environment, id)?
+            .map(|(revision, document)| {
+                let mut group: Group = toml::from_str(&document).map_err(|e| StoreError {
+                    kind: Failure::Corrupt,
+                    detail: format!("invalid Git group: {e}"),
+                })?;
+                group.revision = revision;
+                Ok(group)
+            })
+            .transpose()
+    }
+    pub fn save_group(&mut self, environment: &str, id: &str, group: &mut Group) -> Result<()> {
+        let document = toml::to_string(group).map_err(|e| StoreError {
+            kind: Failure::Unavailable,
+            detail: format!("cannot encode Git group: {e}"),
+        })?;
+        group.revision = self.save_git_group(environment, id, group.revision, &document)?;
+        Ok(())
+    }
+
     pub fn git_draft(&self, environment: &str, id: &str) -> Result<Option<String>> {
         Ok(self.0.query_row(
             "SELECT editor FROM git_groups WHERE environment=?1 AND id=?2",
@@ -79,6 +102,34 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn typed_group_roundtrip_uses_database_revision_and_preserves_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        let mut db = Store::open(&path).unwrap();
+        let mut group = Group {
+            revision: 0,
+            branch: "feature".into(),
+            started: true,
+            phase: "push needs attention".into(),
+            worker_error: "response lost".into(),
+            repos: vec![],
+        };
+        db.save_group("env", "change", &mut group).unwrap();
+        assert_eq!(group.revision, 1);
+        drop(db);
+        let mut db = Store::open(&path).unwrap();
+        let saved = db.load_group("env", "change").unwrap().unwrap();
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.worker_error, "response lost");
+        assert!(saved.started);
+        db.save_git_group("env", "change", 1, "invalid TOML")
+            .unwrap();
+        assert_eq!(
+            db.load_group("env", "change").unwrap_err().kind,
+            Failure::Corrupt
+        );
+    }
     #[test]
     fn migration_capacity_and_compare_and_swap_preserve_drafts() {
         let dir = tempfile::tempdir().unwrap();

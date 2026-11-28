@@ -662,7 +662,6 @@ dependencies = [
  "lcd-profile",
  "lcd-store",
  "libc",
- "serde",
  "sha2",
  "tempfile",
  "toml",
@@ -680,6 +679,7 @@ dependencies = [
  "libc",
  "rusqlite",
  "serde",
+ "sha2",
  "tempfile",
  "toml",
 ]

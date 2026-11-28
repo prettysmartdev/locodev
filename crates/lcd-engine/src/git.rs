@@ -125,3 +125,14 @@ mod tests {
         assert!(execute("sh", dir.path(), &["-c", "head -c 1100000 /dev/zero"]).is_err());
     }
 }
+
+mod repository;
+mod review;
+pub use repository::Repository;
+pub use review::{review, selected_tree, validate_selection};
+pub(crate) fn body_file(body: &str) -> Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(body.as_bytes())?;
+    Ok(file)
+}
