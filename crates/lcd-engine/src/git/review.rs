@@ -21,9 +21,21 @@ pub fn validate_selection(path: &Path, files: &[String]) -> Result<()> {
         run(path, &["ls-files", "-u", "-z"])?.is_empty(),
         "resolve conflicts before retry"
     );
+    let deleted = run(
+        path,
+        &[
+            "diff",
+            "--cached",
+            "--no-renames",
+            "--diff-filter=D",
+            "--name-only",
+            "-z",
+        ],
+    )?;
     for file in files {
         ensure!(
-            !run(path, &["ls-files", "-z", "--", file])?.is_empty(),
+            !run(path, &["ls-files", "-z", "--", file])?.is_empty()
+                || deleted.split(|b| *b == 0).any(|p| p == file.as_bytes()),
             "{file:?} is untracked; stage it explicitly, then review again"
         );
     }

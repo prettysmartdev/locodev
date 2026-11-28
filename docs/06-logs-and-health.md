@@ -27,3 +27,5 @@ Typed snapshots retain kind, subject, configuration generation, timestamp, outco
 ---
 
 [Guide contents](README.md) · [Previous: 5. Rebuild and reload services](05-reload.md) · [Next: 7. Understand state and recover from failures](07-state-and-recovery.md)
+
+`lcd doctor` checks prerequisites for selected services and their required build-only artifact providers. Shared providers are checked once; presence-only requirements check directory existence without running that repository’s commands.

@@ -83,6 +83,7 @@ impl EnvironmentContext {
             cwd.join(path)
         };
         let canonical = absolute.canonicalize().unwrap_or(absolute);
+        let cwd = cwd.canonicalize()?;
         let mut candidates = Vec::new();
         if let Ok(entries) = std::fs::read_dir(home.join("data")) {
             for entry in entries.flatten() {
@@ -103,23 +104,49 @@ impl EnvironmentContext {
                 }
             }
         }
-        if candidates.len() > 1 {
-            let local: Vec<_> = candidates
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| cwd.starts_with(&c.engine.root))
-                .map(|(i, _)| i)
-                .collect();
-            anyhow::ensure!(
-                local.len() == 1,
-                "multiple live workspaces match this profile; specify --environment"
-            );
-            return Ok(candidates.remove(local[0]));
+        let local: Vec<_> = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                cwd.starts_with(&c.engine.root)
+                    && (c.engine.profile.root.is_some()
+                        || c.engine
+                            .profile
+                            .locate(&cwd)
+                            .is_ok_and(|root| root == c.engine.root))
+            })
+            .map(|(i, _)| i)
+            .collect();
+        anyhow::ensure!(
+            local.len() <= 1,
+            "multiple live workspaces match this profile; specify --environment"
+        );
+        if let Some(&index) = local.first() {
+            return Ok(candidates.remove(index));
         }
+        // A participating checkout takes precedence over an unrelated live workspace.
+        // Use frozen profiles too: an invalid/deleted source must not redirect effects.
+        let participates = |profile: &Profile| {
+            profile.root.is_none()
+                && profile.repos.values().any(|repo| {
+                    cwd.ancestors()
+                        .any(|ancestor| ancestor.ends_with(&repo.path))
+                })
+        };
+        if candidates.iter().any(|c| participates(&c.engine.profile))
+            || Profile::read(&canonical).is_ok_and(|profile| participates(&profile))
+        {
+            return Self::resolve(path, &cwd, home, variant);
+        }
+        anyhow::ensure!(
+            candidates.len() <= 1,
+            "multiple live workspaces match this profile; specify --environment"
+        );
+        // Preserve explicit-profile control from outside any participating checkout.
         if let Some(saved) = candidates.pop() {
             return Ok(saved);
         }
-        Self::resolve(path, cwd, home, variant)
+        Self::resolve(path, &cwd, home, variant)
     }
     /// Immutable configuration for private worker IPC; never journal this text.
     pub fn source(&self) -> &str {

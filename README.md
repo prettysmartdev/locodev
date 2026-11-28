@@ -29,7 +29,7 @@ Edit the profile for your repositories and commands. The example expects sibling
 
 ```sh
 lcd validate --profile fullstack # check your configuration
-lcd doctor                     # check prerequisites
+lcd doctor                     # check service and artifact-provider prerequisites
 lcd up                         # start services
 lcd                            # open the terminal interface
 lcd down                       # stop services when you're done
