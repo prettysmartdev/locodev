@@ -27,8 +27,7 @@ impl Drop for Restore {
         let _ = execute!(io::stdout(), LeaveAlternateScreen);
     }
 }
-pub fn run(app: Application) -> Result<()> {
-    let engine = app.context().engine();
+pub fn run(mut app: Application) -> Result<()> {
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "TUI requires a terminal; use lcd status or lcd plan in scripts"
@@ -37,13 +36,12 @@ pub fn run(app: Application) -> Result<()> {
     let _restore = Restore;
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    let steps = lcd_plan::plan(&engine.profile, &engine.variant)?;
-    let titles: Vec<_> = steps.iter().map(|s| s.repo.clone()).collect();
     let mut selected = 0;
     let mut log_views = std::collections::BTreeMap::<String, (Option<u64>, String)>::new();
     let mut selected_url = 0;
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::channel::<String>();
     let mut busy = false;
+    let mut reviewed_generation: Option<String> = None;
     let mut status = String::from("Loading status …");
     let mut outcome =
         String::from("Ready. Ctrl+U starts services; Ctrl+B open URL · ↑/↓ URL · Ctrl+Q detaches.");
@@ -53,7 +51,15 @@ pub fn run(app: Application) -> Result<()> {
     let (status_tx, status_rx) = mpsc::channel();
     loop {
         if let Ok(result) = rx.try_recv() {
+            reviewed_generation = result
+                .split("Apply with: lcd apply ")
+                .nth(1)
+                .and_then(|s| s.split_whitespace().next())
+                .map(str::to_string);
             outcome = result;
+            if let Ok(next) = app.reconnect() {
+                app = next;
+            }
             busy = false;
         }
         if let Ok((result, cursor)) = status_rx.try_recv() {
@@ -86,6 +92,10 @@ pub fn run(app: Application) -> Result<()> {
             });
             refresh = Instant::now();
         }
+        let engine = app.context().engine();
+        let steps = lcd_plan::plan(&engine.profile, &engine.variant)?;
+        let titles: Vec<_> = steps.iter().map(|s| s.repo.clone()).collect();
+        selected = selected.min(steps.len() - 1);
         let step = &steps[selected];
         let repo = &engine.profile.repos[&step.repo];
         let urls: Vec<_> = lcd_profile::urls(repo, &step.variant).into_iter().collect();
@@ -140,6 +150,10 @@ pub fn run(app: Application) -> Result<()> {
                         repo: step.repo.clone(),
                         name: name.clone(),
                     }),
+                    KeyCode::Char('g') => Some(Command::Preview),
+                    KeyCode::Char('a') => reviewed_generation
+                        .take()
+                        .map(|generation| Command::Apply { generation }),
                     KeyCode::Char('h') => {
                         outcome = crate::command_help();
                         None
@@ -148,7 +162,7 @@ pub fn run(app: Application) -> Result<()> {
                     _ => None,
                 };
                 if let Some(action) = action
-                    && !busy
+                    && (!busy || matches!(action, Command::Down))
                 {
                     busy = true;
                     outcome = format!("{} running …", action.name());

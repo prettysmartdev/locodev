@@ -89,7 +89,7 @@ fn startup_and_reload_build_before_launch_and_failed_rebuild_does_not_launch() {
         cancel,
         thread: Some(thread::spawn(move || engine.supervise(signal))),
     };
-    wait_until(|| client.request("status").is_ok());
+    wait_until(|| client.request("ready").is_ok_and(|s| s == "ready"));
     assert_eq!(
         fs::read_to_string(temp.path().join("api/started")).unwrap(),
         "first"

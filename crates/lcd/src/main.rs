@@ -31,6 +31,14 @@ struct Args {
     home: Option<PathBuf>,
     #[arg(long, hide = true, global = true)]
     snapshot_root: Option<PathBuf>,
+    /// Durable environment ID for status/down when the profile is unavailable
+    #[arg(long, global = true)]
+    environment: Option<String>,
+    /// Stable retry identity for an effectful request
+    #[arg(long, global = true)]
+    request_id: Option<String>,
+    #[arg(long, hide = true, global = true)]
+    operation_id: Option<i64>,
     #[command(subcommand)]
     command: Option<Action>,
 }
@@ -38,6 +46,10 @@ struct Args {
 enum Action {
     /// Statically check all profile variants; requires --profile, executes no commands
     Validate,
+    /// Preview a validated default-variant generation change
+    Preview,
+    /// Apply the generation ID returned by preview
+    Apply { generation: String },
     /// Launch services in the background
     Up,
     /// Stop services in reverse dependency order
@@ -118,11 +130,16 @@ fn entry() -> Result<()> {
             variant.clone(),
             source,
         )?;
+        let context = context.with_operation(args.operation_id);
         return supervise(context.engine());
     }
     let cwd = std::env::current_dir()?;
-    let path = select_profile(&args, &home, &cwd)?;
-    let context = EnvironmentContext::resolve(&path, &cwd, home, args.variant.as_deref())?;
+    let context = if let Some(key) = &args.environment {
+        EnvironmentContext::saved(&home, key)?
+    } else {
+        let path = select_profile(&args, &home, &cwd)?;
+        EnvironmentContext::connect(&path, &cwd, home, args.variant.as_deref())?
+    };
     let app = Application::new(context, Arc::new(System), Arc::new(System));
     match args.command.unwrap_or(Action::Tui) {
         Action::Tui => tui::run(app)?,
@@ -137,11 +154,16 @@ fn entry() -> Result<()> {
                 _ => (None, false),
             };
             let follow = matches!(action, Action::Logs { follow: true, .. });
-            let response = app.execute(request(action), |event| {
+            let report = |event| {
                 if let Progress::Message { text, .. } = event {
                     progress(text);
                 }
-            })?;
+            };
+            let response = if let Some(id) = &args.request_id {
+                app.execute_request(id, request(action), report)
+            } else {
+                app.execute(request(action), report)
+            }?;
             print!("{}", response.text);
             if let Some(path) = response.log {
                 logs(&path, follow, cursor.as_deref(), print_cursor)?;
@@ -239,6 +261,8 @@ fn select_profile(args: &Args, home: &Path, cwd: &Path) -> Result<PathBuf> {
 }
 fn request(action: Action) -> Command {
     match action {
+        Action::Preview => Command::Preview,
+        Action::Apply { generation } => Command::Apply { generation },
         Action::Validate => Command::Validate,
         Action::Up => Command::Up,
         Action::Down => Command::Down,

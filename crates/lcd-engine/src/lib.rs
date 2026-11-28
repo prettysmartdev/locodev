@@ -25,12 +25,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod control;
+pub mod generation;
+mod leases;
+
 pub struct Engine {
     pub profile: Profile,
     pub root: PathBuf,
     pub home: PathBuf,
     pub key: String,
     pub variant: String,
+    pub profile_path: PathBuf,
+    pub operation: Option<i64>,
+    pub active_operation: std::sync::atomic::AtomicI64,
 }
 impl Engine {
     pub fn new(
@@ -44,11 +51,7 @@ impl Engine {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(home.join("data"), fs::Permissions::from_mode(0o700))?;
         // Stable FNV-1a identity, independent of Rust's randomized hashers.
-        let identity = format!(
-            "{}\0{}",
-            profile_path.canonicalize()?.display(),
-            root.display()
-        );
+        let identity = format!("{}\0{}", profile_path.display(), root.display());
         let hash = identity.bytes().fold(0xcbf29ce484222325u64, |h, b| {
             (h ^ b as u64).wrapping_mul(0x100000001b3)
         });
@@ -58,6 +61,9 @@ impl Engine {
             home,
             key: format!("{hash:016x}"),
             variant,
+            profile_path: profile_path.to_path_buf(),
+            operation: None,
+            active_operation: std::sync::atomic::AtomicI64::new(0),
         })
     }
     pub fn socket(&self) -> PathBuf {
@@ -108,8 +114,26 @@ impl Engine {
         ensure!(!response.starts_with("ERROR:"), "{response}");
         Ok(response)
     }
+    pub fn down(&self) -> Result<String> {
+        if UnixStream::connect(self.socket()).is_ok() {
+            return self.request(&format!("down {}", self.generation()));
+        }
+        let _lock = self.lock()?;
+        for entry in fs::read_dir(self.home.join("data"))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "owner")
+                && fs::read_to_string(&path)?.contains(&format!("environment={}", self.key))
+            {
+                bail!(
+                    "unknown/unowned after supervisor loss; inspect {} and its ownership journal, verify and stop surviving foreground processes manually, then remove this fence after cleanup; persisted PIDs never authorize signals",
+                    path.display()
+                );
+            }
+        }
+        Ok("Environment already stopped (no owned service fences)\n".into())
+    }
     pub fn status(&self) -> String {
-        self.request("status").unwrap_or_else(|_| "Environment state unknown: supervisor unavailable. Inspect lcd logs before starting services.\n".into())
+        self.request("status").unwrap_or_else(|_| format!("Environment {} generation {} state unknown: supervisor unavailable. Inspect lcd logs and use lcd --environment {} down for ownership-fence recovery instructions before starting services.\n", self.key, self.generation(), self.key))
     }
     pub fn check_paths(&self) -> Result<()> {
         for (name, users) in presence_requirements(&self.profile, &self.variant)? {
@@ -156,10 +180,19 @@ impl Engine {
         }
         // One mutating operation per environment; checks may run beside services.
         let _lock = if action == "pull" || action == "test" {
-            Some(self.lock()?)
+            if action == "test"
+                && steps
+                    .iter()
+                    .all(|s| self.profile.repos[&s.repo].test_safe_while_running)
+            {
+                Some(self.safe_test_leases()?)
+            } else {
+                Some(self.leases(false)?)
+            }
         } else {
             None
         };
+        let mut failed = false;
         for step in steps {
             let repo = &self.profile.repos[&step.repo];
             let commands: Vec<&Command> = match action {
@@ -176,13 +209,29 @@ impl Engine {
                         "{}: {action} failed; fix the command or prerequisite and retry",
                         step.repo
                     )
-                })?;
+                });
+                let output = match output {
+                    Ok(output) => {
+                        self.record(&step.repo, &format!("{action} completed"))?;
+                        output
+                    }
+                    Err(error) => {
+                        self.record(&step.repo, &format!("{action} failed"))?;
+                        progress(format!("{error:#}"));
+                        failed = true;
+                        continue;
+                    }
+                };
                 if !output.trim().is_empty() {
                     progress(output);
                 }
             }
             progress(format!("{}: {action} complete", step.repo));
         }
+        ensure!(
+            !failed,
+            "{action} failed for one or more repositories; successful per-repo outcomes retained; correct the failed commands before retry"
+        );
         Ok(())
     }
     fn lock(&self) -> Result<File> {
@@ -198,82 +247,85 @@ impl Engine {
         Ok(file)
     }
     pub fn supervise(&self, cancelled: Arc<AtomicBool>) -> Result<()> {
-        let _lock = self.lock()?;
+        self.control(cancelled)
+    }
+    fn work(
+        &self,
+        cancelled: &AtomicBool,
+        phase: &Mutex<String>,
+        capture_error: &Arc<Mutex<Option<String>>>,
+    ) -> Result<()> {
         self.check_paths()?;
         let steps = plan(&self.profile, &self.variant)?;
-        let mut supervisor_log = logs::Writer::new(&self.log())?;
-        let mut log_error = None;
-        self.action("doctor", |line| {
-            if let Err(e) = supervisor_log.append(line.as_bytes()) {
-                log_error = Some(e);
-            }
-        })?;
-        if let Some(e) = log_error {
-            return Err(e);
-        }
-        let _ = fs::remove_file(self.socket());
-        let listener = UnixListener::bind(self.socket())
-            .context("cannot bind supervisor socket (profile home path may be too long)")?;
-        listener.set_nonblocking(true)?;
-        let _socket_guard = SocketGuard(self.socket());
         let mut running = Running::default();
-        let capture_error = Arc::new(Mutex::new(None));
-        // Capture before builds/startup so source edits during them are not swallowed.
-        let mut fingerprint = self.fingerprint()?;
-        self.start(&steps, &mut running, &cancelled, &capture_error)?;
-        let mut last_watch = Instant::now();
-        while !cancelled.load(Ordering::Relaxed) {
-            if let Ok((mut stream, _)) = listener.accept() {
-                stream.set_read_timeout(Some(Duration::from_secs(1)))?;
-                let mut request = String::new();
-                if (&mut stream).take(64).read_to_string(&mut request).is_ok() {
-                    let response = match request.as_str() {
-                        "status" => steps
-                            .iter()
-                            .map(|s| format!("{}:{}  running; readiness {}{}\n", s.repo, s.variant,
-                                if self.profile.repos[&s.repo].variants[&s.variant].ready.is_some() { "startup check passed (historical; retry lcd probe for current evidence)" } else { "unknown (no readiness check)" },
-                                capture_error.lock().unwrap().as_ref().map_or(String::new(), |e|format!("; {e}"))))
-                            .collect::<String>(),
-                        "down" => {
-                            running.stop();
-                            let recorded = self.record("*", "stopped");
-                            drop(_socket_guard);
-                            drop(listener);
-                            drop(_lock);
-                            match recorded {
-                                Ok(()) => stream.write_all(b"Environment stopped\n")?,
-                                Err(error) => stream.write_all(format!("ERROR: owned services stopped but observation could not be saved: {error:#}\n").as_bytes())?,
-                            }
-                            return Ok(());
-                        }
-                        _ => "Unknown supervisor request\n".into(),
-                    };
-                    let _ = stream.write_all(response.as_bytes());
-                }
-            }
-            for (name, child) in &mut running.children {
-                if let Some(status) = child.try_wait()? {
-                    self.record(name, "exited")?;
-                    bail!(
-                        "{name} exited unexpectedly ({status}); environment stopped; inspect lcd logs and retry lcd up"
+        let result = (|| -> Result<()> {
+            let mut fingerprint = self.fingerprint()?;
+            for step in &steps {
+                for command in &self.profile.repos[&step.repo].prerequisites {
+                    *phase.lock().unwrap() = format!("{}: prerequisites", step.repo);
+                    let result = observations::execute_cancel(
+                        command,
+                        &self.root.join(&self.profile.repos[&step.repo].path),
+                        cancelled,
+                    );
+                    self.save_probe(
+                        &step.repo,
+                        observations::Kind::Prerequisite,
+                        observations::Execution {
+                            outcome: result.outcome,
+                            diagnostic: result.diagnostic.clone(),
+                        },
+                    )?;
+                    ensure!(
+                        result.outcome == observations::Outcome::Success,
+                        "{}: prerequisite failed: {}",
+                        step.repo,
+                        result.diagnostic
                     );
                 }
             }
-            if last_watch.elapsed() >= Duration::from_millis(500) {
-                let next = self.fingerprint()?;
-                if fingerprint != next {
-                    // Restart the full graph so dependents never retain stale connections.
-                    running.stop();
-                    self.start(&steps, &mut running, &cancelled, &capture_error)?;
-                    fingerprint = next;
+            self.start(&steps, &mut running, cancelled, capture_error, phase)?;
+            let mut last_watch = Instant::now();
+            while !cancelled.load(Ordering::Relaxed) {
+                for (name, child) in &mut running.children {
+                    if let Some(status) = exited(child)? {
+                        self.record(
+                            name,
+                            "unknown: foreground service exited; inspect escaped descendants",
+                        )?;
+                        bail!(
+                            "{name} exited unexpectedly ({status}); foreground ownership lost; inspect descendants before recovery"
+                        );
+                    }
                 }
-                last_watch = Instant::now();
+                if last_watch.elapsed() >= Duration::from_millis(500) {
+                    let next = self.fingerprint()?;
+                    if fingerprint != next {
+                        let generation = lcd_store::Generation {
+                            id: self.generation(),
+                            environment: self.key.clone(),
+                            profile: self.profile_path.to_string_lossy().into(),
+                            root: self.root.to_string_lossy().into(),
+                            variant: self.variant.clone(),
+                            configuration: format!("fingerprint:{}", self.generation()),
+                        };
+                        let id = Store::open(&self.home.join("data/db.sqlite"))?
+                            .begin(&generation, "reload")?;
+                        self.active_operation.store(id, Ordering::Relaxed);
+                        *phase.lock().unwrap() = "stopping for reload".into();
+                        running.stop()?;
+                        self.start(&steps, &mut running, cancelled, capture_error, phase)?;
+                        fingerprint = next;
+                    }
+                    last_watch = Instant::now();
+                }
+                thread::sleep(Duration::from_millis(20));
             }
-            thread::sleep(Duration::from_millis(50));
-        }
-        running.stop();
-        self.record("*", "stopped")?;
-        Ok(())
+            *phase.lock().unwrap() = "stopping".into();
+            Ok(())
+        })();
+        running.stop()?;
+        result
     }
     fn start(
         &self,
@@ -281,6 +333,7 @@ impl Engine {
         running: &mut Running,
         cancelled: &AtomicBool,
         capture_error: &Arc<Mutex<Option<String>>>,
+        phase: &Mutex<String>,
     ) -> Result<()> {
         self.check_paths()?;
         for step in steps {
@@ -295,11 +348,12 @@ impl Engine {
             )?));
             for (index, build) in variant.build.iter().enumerate() {
                 ensure!(!cancelled.load(Ordering::Relaxed), "startup cancelled");
+                *phase.lock().unwrap() = format!("{}: building", step.repo);
                 self.record(&step.repo, "building")?;
                 log.lock()
                     .unwrap()
                     .append(format!("[lcd] build step {}\n", index + 1).as_bytes())?;
-                let build_result = observations::execute(build, &cwd);
+                let build_result = observations::execute_cancel(build, &cwd, cancelled);
                 self.save_probe(
                     &step.repo,
                     observations::Kind::Build,
@@ -332,6 +386,7 @@ impl Engine {
                 }
             }
             ensure!(!cancelled.load(Ordering::Relaxed), "startup cancelled");
+            *phase.lock().unwrap() = format!("{}: starting", step.repo);
             let mut process = process(&variant.command, &cwd);
             process.stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut child = process.spawn().with_context(|| {
@@ -351,6 +406,7 @@ impl Engine {
                 capture_error.clone(),
             ));
             running.children.push((step.repo.clone(), child));
+            self.journal_child(&step.repo, running.children.last().unwrap().1.id(), &cwd)?;
             if let Some(check) = &variant.ready {
                 // A readiness probe is bounded; nonzero exit means startup failed.
                 let deadline = Instant::now() + Duration::from_secs(check.timeout_secs);
@@ -365,7 +421,7 @@ impl Engine {
                         &step.repo,
                         observations::Kind::Readiness,
                         observations::interpret(
-                            observations::execute(&attempt, &cwd),
+                            observations::execute_cancel(&attempt, &cwd, cancelled),
                             variant.ready_format == lcd_profile::ProbeFormat::Structured,
                         ),
                     )?;
@@ -382,7 +438,7 @@ impl Engine {
                     thread::sleep(Duration::from_millis(100));
                     for (name, child) in &mut running.children {
                         ensure!(
-                            child.try_wait()?.is_none(),
+                            exited(child)?.is_none(),
                             "{name} exited before readiness; inspect lcd logs"
                         );
                     }
@@ -399,12 +455,21 @@ impl Engine {
             }
             for (name, child) in &mut running.children {
                 ensure!(
-                    child.try_wait()?.is_none(),
+                    exited(child)?.is_none(),
                     "{name} exited during startup; inspect lcd logs"
                 );
             }
             self.record(&step.repo, "running")?;
         }
+        let id = self.active_operation.load(Ordering::Relaxed);
+        if id > 0 {
+            Store::open(&self.home.join("data/db.sqlite"))?.finish(
+                &self.key,
+                id,
+                lcd_store::Outcome::Completed,
+            )?;
+        }
+        *phase.lock().unwrap() = "ready".into();
         Ok(())
     }
     fn fingerprint(&self) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
@@ -465,29 +530,41 @@ struct Running {
     captures: Vec<logs::Capture>,
 }
 impl Running {
-    fn stop(&mut self) {
+    fn stop(&mut self) -> Result<()> {
         for (_, child) in self.children.iter_mut().rev() {
             // The supervisor created each process group and retains its Child handle.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGTERM);
-            }
+            signal_owned(child, libc::SIGTERM)?;
         }
         if !self.children.is_empty() {
             thread::sleep(Duration::from_millis(200));
         }
+        let deadline = Instant::now() + Duration::from_secs(2);
         for (_, child) in self.children.iter_mut().rev() {
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.wait();
+            signal_owned(child, libc::SIGKILL)?;
         }
-        self.children.clear();
+        while let Some((_, child)) = self.children.last_mut() {
+            while exited(child)
+                .context("ownership unknown: cannot verify child exit")?
+                .is_none()
+            {
+                ensure!(
+                    Instant::now() < deadline,
+                    "ownership unknown: child cleanup deadline exceeded; preserve lease and retry manual recovery"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+            child
+                .wait()
+                .context("ownership unknown: cannot reap child")?;
+            self.children.pop();
+        }
         self.captures.clear();
+        Ok(())
     }
 }
 impl Drop for Running {
     fn drop(&mut self) {
-        self.stop();
+        let _ = self.stop();
     }
 }
 struct SocketGuard(PathBuf);
@@ -495,4 +572,44 @@ impl Drop for SocketGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
     }
+}
+
+// WNOWAIT preserves the child identity (including a zombie) until group cleanup finishes.
+// A numeric PID cannot be recycled while this direct child remains unreaped.
+fn exited(child: &Child) -> std::io::Result<Option<std::process::ExitStatus>> {
+    use std::os::unix::process::ExitStatusExt;
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            child.id(),
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if unsafe { info.si_pid() } == 0 {
+        return Ok(None);
+    }
+    let status = unsafe { info.si_status() };
+    Ok(Some(std::process::ExitStatus::from_raw(
+        if info.si_code == libc::CLD_EXITED {
+            status << 8
+        } else {
+            status
+        },
+    )))
+}
+
+fn signal_owned(child: &Child, signal: i32) -> Result<()> {
+    if unsafe { libc::kill(-(child.id() as i32), signal) } == -1 {
+        let error = std::io::Error::last_os_error();
+        ensure!(
+            error.raw_os_error() == Some(libc::ESRCH),
+            "ownership unknown: signal failed: {error}; preserve leases and inspect manually"
+        );
+    }
+    Ok(())
 }

@@ -168,3 +168,30 @@ fn typed_evidence_survives_reopen_and_latest_failure_replaces_success() {
     assert_eq!(evidence[0].outcome, Outcome::Failure);
     assert_eq!(evidence[0].fresh_outcome(41, 30), Outcome::Stale);
 }
+
+#[test]
+fn request_retries_return_existing_outcomes_without_new_intents() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut db = Store::open(&temp.path().join("db.sqlite")).unwrap();
+    let g = Generation {
+        id: "g".into(),
+        environment: "e".into(),
+        profile: "p".into(),
+        root: "r".into(),
+        variant: "v".into(),
+        configuration: "digest".into(),
+    };
+    let (id, previous) = db.begin_request(&g, "up", Some("retry-id")).unwrap();
+    assert!(previous.is_none());
+    assert_eq!(
+        db.begin_request(&g, "up", Some("retry-id")).unwrap(),
+        (id, Some(Outcome::Uncertain))
+    );
+    db.finish("e", id, Outcome::Completed).unwrap();
+    assert_eq!(
+        db.begin_request(&g, "up", Some("retry-id")).unwrap(),
+        (id, Some(Outcome::Completed))
+    );
+    assert!(db.begin_request(&g, "down", Some("retry-id")).is_err());
+    assert_eq!(db.snapshot("e").unwrap().operations.len(), 1);
+}
