@@ -1,0 +1,24 @@
+{
+  "agents": { "default": "codex" },
+  "runtime": {
+    "dockerfile": "Dockerfile.dev",
+    "baseImage": "awman-locodev:latest"
+  },
+  "workItems": {
+    "source": "local",
+    "dir": "aspec/work-items",
+    "template": "aspec/work-items/0000-template.md"
+  },
+  "workflows": {
+    "dynamic": {
+      "guidance": [
+        "Read aspec/foundation.md and aspec/architecture/grand-architecture.md. Preserve deterministic planning, explicit process ownership and CLI/TUI operation parity.",
+        "Use the developer's configured agents and models. Keep scoped tasks small; use separate implementation and review steps for process lifecycle or persistence changes.",
+        "Use isolated temporary homes and repositories. Never run tests against the developer's ~/.locodev or start their actual development environments.",
+        "Run make check. Tests must be bounded, offline after dependency download, and free of arbitrary startup sleeps. Report any unverified platform behavior.",
+        "Keep changes reviewable. Do not publish, push, create a PR or merge unless the work item or user requests it. Update implementation-gap tracking in aspec/work-items and user docs when behavior changes; keep the grand architecture about the ideal end state."
+      ]
+    }
+  },
+  "tui": { "scrollbackLines": 10000 }
+}

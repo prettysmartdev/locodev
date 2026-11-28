@@ -1,0 +1,17 @@
+# Adapted from prettysmartdev/awman's project image for this Rust-only workspace.
+FROM rust:1.100.1-bookworm
+SHELL ["/bin/bash", "-eo", "pipefail", "-c"]
+USER root
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl git make gcc libc6-dev pkg-config ripgrep openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup component add rustfmt clippy \
+    && useradd -m -s /bin/bash awman \
+    && mkdir -p /workspace \
+    && chown -R awman:awman /workspace /usr/local/cargo /usr/local/rustup
+USER awman
+ENV HOME=/home/awman
+WORKDIR /workspace
+ENTRYPOINT []
+CMD ["/bin/bash"]
