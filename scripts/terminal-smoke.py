@@ -107,3 +107,47 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
             os.close(terminal.slave)
         subprocess.run(base + ['down'], cwd=root, capture_output=True, timeout=15)
 print('PASS: palette/arguments, search, presence role, variant preview/apply, resize, busy down, terminal restoration, reconnect, plain NO_COLOR output')
+
+# A configuration apply may remove the selected log repository entirely.
+# Its disappearance must not prevent the new environment view from being installed.
+with tempfile.TemporaryDirectory(prefix='lcd-replaced-repo-') as temporary:
+    root = pathlib.Path(temporary)
+    home = root / 'home'
+    home.mkdir()
+    for name in ('a', 'b'):
+        (root / name).mkdir()
+    profile = home / 'fixture.toml'
+
+    def write_profile(name):
+        profile.write_text('root=' + json.dumps(str(root)) + '\n' + f'''schema=1
+name="replacement"
+default_variant="dev"
+[variants.dev]
+{name}="dev"
+[repos.{name}]
+path="{name}"
+[repos.{name}.variants.dev]
+command={{argv=["sh","-c","echo {name}-generation; exec sleep 120"]}}
+''')
+
+    base = [binary, '--home', str(home), '--profile', str(profile)]
+    terminal = None
+    try:
+        write_profile('a')
+        cli('up')
+        terminal = Terminal(base + ['tui'], root)
+        terminal.expect(b'a:dev')
+        terminal.expect(b'a-generation')
+        write_profile('b')
+        token = cli('preview').split('lcd apply ')[1].strip()
+        cli('apply', token)
+        terminal.expect(b'b:dev')
+        terminal.expect(b'b-generation')
+        terminal.expect(b'Live logs')
+        screen = '\n'.join(''.join(row) for row in terminal.screen)
+        assert 'a:dev' not in screen, screen
+        print('PASS: removed repository switches logs and installs new live status')
+    finally:
+        if terminal:
+            terminal.close()
+        cli('down')

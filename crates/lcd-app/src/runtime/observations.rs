@@ -84,9 +84,20 @@ impl super::Runtime {
                 lcd_engine::observations::now(),
             ));
         }
-        for step in plan(&self.profile, &self.variant)? {
+        let steps = if doctor {
+            lcd_plan::prerequisite_repositories(&self.profile, &self.variant)?
+                .into_iter()
+                .map(|repo| lcd_plan::Step {
+                    repo,
+                    variant: String::new(),
+                })
+                .collect()
+        } else {
+            plan(&self.profile, &self.variant)?
+        };
+        for step in steps {
             let repo = &self.profile.repos[&step.repo];
-            let variant = &repo.variants[&step.variant];
+            let variant = repo.variants.get(&step.variant);
             let cwd = self.root.join(&repo.path);
             let checks = if doctor {
                 repo.prerequisites
@@ -103,16 +114,18 @@ impl super::Runtime {
                             repo.probe_format == lcd_profile::ProbeFormat::Structured,
                         )
                     })
-                    .chain(variant.ready.iter().map(|c| {
-                        (
-                            Kind::Readiness,
-                            c,
-                            variant.ready_format == lcd_profile::ProbeFormat::Structured,
-                        )
+                    .chain(variant.into_iter().flat_map(|v| {
+                        v.ready.iter().map(move |c| {
+                            (
+                                Kind::Readiness,
+                                c,
+                                v.ready_format == lcd_profile::ProbeFormat::Structured,
+                            )
+                        })
                     }))
                     .collect()
             };
-            if !doctor && variant.ready.is_none() {
+            if !doctor && variant.is_none_or(|v| v.ready.is_none()) {
                 progress(
                     self.save_probe(
                         &step.repo,

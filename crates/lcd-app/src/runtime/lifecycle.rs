@@ -17,16 +17,8 @@ impl Runtime {
             let clock = Instant::now();
             let mut failed = std::collections::BTreeSet::new();
             let mut before_scan_error = None;
-            let mut prerequisite_repos: std::collections::BTreeSet<_> =
-                steps.iter().map(|s| s.repo.clone()).collect();
-            for step in &steps {
-                prerequisite_repos.extend(
-                    self.profile.repos[&step.repo].variants[&step.variant]
-                        .requires_build
-                        .keys()
-                        .cloned(),
-                );
-            }
+            let prerequisite_repos =
+                lcd_plan::prerequisite_repositories(&self.profile, &self.variant)?;
             for name in &prerequisite_repos {
                 let step = Step {
                     repo: name.clone(),

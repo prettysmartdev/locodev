@@ -562,3 +562,33 @@ fn lost_response_then_closed_owned_pr_is_reconciled_without_duplicate_creation()
         1
     );
 }
+
+#[test]
+fn staged_deletions_commit_only_reviewed_files_and_preserve_other_staging() {
+    let (_dir, app) = fixture();
+    for name in ["a", "b"] {
+        let path = app.git_path(name).unwrap();
+        run(&path, &["rm", "-f", "--", "selected", "-odd\nname"]).unwrap();
+        assert!(lcd_engine::git::validate_selection(&path, &["untracked".into()]).is_err());
+        assert!(lcd_engine::git::validate_selection(&path, &["missing".into()]).is_err());
+    }
+    let g = reviewed(&app);
+    app.git_worker("change", "commit", g.revision).unwrap();
+    for repo in app.group("change").unwrap().repos {
+        let path = app.git_path(&repo.repo).unwrap();
+        assert!(!repo.commit.is_empty());
+        assert_eq!(Repository::new(&path).head_tree().unwrap(), repo.tree);
+        assert_eq!(
+            text(&path, &["ls-tree", "--name-only", "HEAD"]).unwrap(),
+            "unrelated"
+        );
+        assert_eq!(
+            text(&path, &["diff", "--cached", "--name-only"]).unwrap(),
+            "unrelated"
+        );
+        assert_eq!(
+            fs::read_to_string(path.join("untracked")).unwrap(),
+            "preserve\n"
+        );
+    }
+}

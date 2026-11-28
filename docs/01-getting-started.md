@@ -26,6 +26,8 @@ Validation checks the profile without running project commands. Review the plan 
 
 Closing the terminal interface leaves services running. Reopen it with `lcd`, or stop the environment with `lcd down`.
 
+When reusing a profile across workspaces, commands from a participating checkout target that workspace even if another is running. An explicit profile can still reconnect to its sole live workspace from outside participating checkouts; use `--environment ID` to choose one explicitly.
+
 ---
 
 [Guide contents](README.md) · [Next: 2. Configure repositories and variants](02-profiles.md)
