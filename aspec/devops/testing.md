@@ -1,0 +1,11 @@
+# Tests and CI
+
+Run `make check`: rustfmt check, clippy with warnings denied, and workspace tests using Cargo.lock. The pinned toolchain is shared by development, the agent image and CI. CI runs the same checks on Ubuntu and macOS.
+
+Tests must use temporary profiles, workspace roots and data homes. Do not mutate HOME or process-wide environment in concurrent Rust tests. No real Git remotes, network listeners on fixed ports, installed Node tools or live developer services are required. Fixture commands may use POSIX sh explicitly; production commands never get an implicit shell.
+
+Prefer pure table-driven graph/schema tests and a few lifecycle integration tests. Poll an observable condition with a deadline instead of fixed startup sleeps. Every spawned fixture must be cleaned up on failure. Test errors and rollback, not just successful execution. A changed subprocess or watcher path justifies lifecycle tests; a wording change does not.
+
+No release pipeline is bootstrapped yet. Add artifact builds and checksum publication once the runtime contract stabilizes; avoid importing awman's VM/browser release matrix.
+
+For an optional end-to-end terminal check, run `make build && python3 scripts/smoke.py` (Python 3.11+). It exercises background startup, sibling-repo reconnection, log/URL listing, normal detach and abrupt TUI termination at two terminal sizes, immediate post-down commands and failed startup. It uses a temporary home and fixture services. It does not open a real browser or contact Git remotes.
