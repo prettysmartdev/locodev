@@ -79,7 +79,11 @@ Only absolute http(s) URLs are accepted. Opening uses `open` on macOS or `xdg-op
 
 ## Terminal interface
 
-Repo tabs show details and live logs; the environment summary stays visible. Left/right or Tab selects a repo. Up/down selects a URL; Ctrl+B opens it. Ctrl+U starts, Ctrl+D stops, Ctrl+P pulls, Ctrl+T tests, Ctrl+O checks prerequisites, Ctrl+S probes, Ctrl+V statically validates, Ctrl+L shows the plan, Ctrl+H lists the shared command catalogue and Ctrl+Q detaches. Long operations run outside the render loop.
+Repository tabs include services and presence-only checkouts. Tab/Shift+Tab selects a repo; F6 switches between details, logs and operation output. On small terminals only the focused pane is shown, with the environment and controls retained. Up/down and PgUp/PgDn scroll; left/right scroll long lines horizontally; Home/End jump to the beginning/following tail. `/` searches retained content, `n` finds the next match and `f` pauses/resumes follow. Each pane is bounded to 32 KiB and reports discarded history; search covers that retained view, not all historical files.
+
+Ctrl+H (or F1) opens the selectable command palette with argument prompts and busy/preview requirements. It includes every shared command and a `variant` selector. Ctrl+G previews the selected variant; review the plan in operation output, then Ctrl+A applies its typed review token. Ctrl+B prompts for a repository and named URL before explicitly opening it. Ctrl+U starts, Ctrl+D cancels lifecycle work and stops services (even while busy), Ctrl+P pulls, Ctrl+T tests, Ctrl+O checks prerequisites, Ctrl+S probes, Ctrl+V validates and Ctrl+L shows the plan. Ctrl+Q/Ctrl+C detach, including from an input prompt.
+
+Live per-repository phases show prerequisites, numbered builds, starting/readiness, running and failed reload closures. Unaffected services remain visible as running during partial failure. All command, snapshot and log reads run outside drawing/key handling. Progress delivery is bounded and reports dropped messages; completed requests cannot clear another active operation or restore an obsolete review token. CLI terminal progress updates in place; piped output stays plain and `NO_COLOR` disables colors.
 
 Closing or crashing the CLI/TUI leaves the separate supervisor and services running. Reopen lcd from a participating repo to regain status, logs and stop control. Log attachment is read-only; it does not attach service stdin.
 
@@ -115,7 +119,7 @@ Typed snapshots retain kind, subject, configuration generation, timestamp, outco
 
 ## Current limits and next work
 
-Commands must remain foreground processes in their original process group; arbitrary daemon adoption is unsupported. TUI output still needs scrolling, richer progress and a command palette (0008). Reload scans are not yet incremental or debounced (0002). Recovery deliberately requires manual verification after supervisor loss; it never signals a persisted PID.
+Commands must remain foreground processes in their original process group; arbitrary daemon adoption is unsupported. Terminal search covers bounded retained content. Reload uses bounded metadata polling and quiet debounce; transient changes between scans are not guaranteed to be observed. Recovery deliberately requires manual verification after supervisor loss; it never signals a persisted PID.
 
 [Coordinated Git](aspec/work-items/0003-coordinated-git.md) is specified for the next pass: per-repo origin operations, shared branch names with overrides, commit/PR editors, recoverable group pushes, and linked draft PRs. These commands are not shipped yet.
 

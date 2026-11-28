@@ -213,6 +213,19 @@ watch=["input"]
     assert!(!client.repo_log("source").exists());
     fs::write(temp.path().join("api/input"), "fail").unwrap();
     wait_until(|| client.status().contains("degraded: reload failed"));
+    let view = client.view().unwrap();
+    assert_eq!(
+        view.repos["native"].state,
+        lcd_engine::view::RepoState::Running
+    );
+    assert_eq!(
+        view.repos["api"].state,
+        lcd_engine::view::RepoState::Degraded
+    );
+    assert_eq!(
+        view.repos["web"].state,
+        lcd_engine::view::RepoState::Degraded
+    );
     assert_eq!(pid("native"), native);
     let native_pid: i32 = native.trim().parse().unwrap();
     assert_eq!(unsafe { libc::kill(native_pid, 0) }, 0);

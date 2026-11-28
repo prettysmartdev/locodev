@@ -1,21 +1,27 @@
-use crate::safe_text;
+mod buffer;
+mod input;
+#[cfg(test)]
+pub(crate) use input::shortcut;
+mod render;
+mod state;
 use anyhow::{Result, ensure};
+use buffer::Buffer;
 use crossterm::{
+    cursor::Show,
     event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use lcd_app::{Application, Command, Progress};
-use ratatui::{
-    Terminal,
-    backend::CrosstermBackend,
-    layout::{Constraint, Layout},
-    style::{Color, Style},
-    widgets::{Block, Borders, Paragraph, Tabs, Wrap},
-};
+use lcd_app::{Application, Command, Progress, Response, View};
+use ratatui::{Terminal, backend::CrosstermBackend};
+use state::{Modal, State};
 use std::{
     io::{self, IsTerminal},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -24,9 +30,35 @@ struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        let _ = execute!(io::stdout(), Show, LeaveAlternateScreen);
     }
 }
+struct Refresh {
+    app: Application,
+    view: View,
+    stream: String,
+    page: Result<lcd_engine::logs::Page>,
+    cursor: i64,
+    history: String,
+}
+enum Finished {
+    Command {
+        id: u64,
+        revision: u64,
+        result: Box<Result<Response, String>>,
+        context: Option<Application>,
+        log_repo: Option<Option<String>>,
+    },
+    Variant(Result<Application, String>),
+}
+pub fn palette_names() -> Vec<&'static str> {
+    lcd_app::CATALOGUE
+        .iter()
+        .map(|c| c.name)
+        .chain(["variant"])
+        .collect()
+}
+
 pub fn run(mut app: Application) -> Result<()> {
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
@@ -36,205 +68,258 @@ pub fn run(mut app: Application) -> Result<()> {
     let _restore = Restore;
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    let mut selected = 0;
-    let mut log_views = std::collections::BTreeMap::<String, (Option<u64>, String)>::new();
-    let mut selected_url = 0;
-    let (tx, rx) = mpsc::channel::<String>();
-    let mut busy = false;
-    let mut reviewed_generation: Option<String> = None;
-    let mut status = String::from("Loading status …");
-    let mut outcome =
-        String::from("Ready. Ctrl+U starts services; Ctrl+B open URL · ↑/↓ URL · Ctrl+Q detaches.");
-    let mut refresh = Instant::now() - Duration::from_secs(2);
-    let mut event_cursor = app.snapshot().map_or(0, |snapshot| snapshot.cursor);
-    let mut status_pending = false;
-    let (status_tx, status_rx) = mpsc::channel();
+    let mut s = State::default();
+    s.output.append("Ctrl+H opens every command. Ctrl+G preview · Ctrl+A apply · Ctrl+D cancels lifecycle work. Ctrl+Q/Ctrl+C detach.\n");
+    let (done_tx, done_rx) = mpsc::channel();
+    let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let (refresh_tx, refresh_rx) = mpsc::sync_channel(1);
+    let mut pending = false;
+    let mut refresh = Instant::now() - Duration::from_secs(1);
     loop {
-        if let Ok(result) = rx.try_recv() {
-            reviewed_generation = result
-                .split("Apply with: lcd apply ")
-                .nth(1)
-                .and_then(|s| s.split_whitespace().next())
-                .map(str::to_string);
-            outcome = result;
-            if let Ok(next) = app.reconnect() {
-                app = next;
+        for text in progress_rx.try_iter().take(64) {
+            s.output.append(&text);
+        }
+        let lost = dropped.swap(0, Ordering::Relaxed);
+        if lost > 0 {
+            s.output.append(&format!(
+                "[progress gap: {lost} messages dropped; inspect retained logs]\n"
+            ));
+            s.output.gap = true;
+        }
+        for done in done_rx.try_iter() {
+            match done {
+                Finished::Command {
+                    id,
+                    revision,
+                    result,
+                    context,
+                    log_repo,
+                } => {
+                    let result = *result;
+                    if revision == s.revision
+                        && result.is_ok()
+                        && let Some(repo) = log_repo
+                    {
+                        s.log_repo = repo;
+                        s.pane = 1;
+                    }
+                    if revision == s.revision
+                        && let Some(next) = context
+                    {
+                        app = next;
+                    }
+                    let preview = result.as_ref().ok().and_then(|r| r.preview.clone());
+                    s.finish(id, revision, preview);
+                    if revision == s.revision {
+                        s.revision += 1;
+                    }
+                    match result {
+                        Ok(response) => s
+                            .output
+                            .append(&format!("[request {id}] {}\n", response.text)),
+                        Err(error) => s.output.append(&format!("[request {id}] {error}\n")),
+                    }
+                }
+                Finished::Variant(result) => {
+                    s.active.remove(&0);
+                    s.revision += 1;
+                    match result {
+                        Ok(next) => {
+                            app = next;
+                            s.preview = None;
+                            s.output.append("Variant selected for review; Ctrl+G previews before Ctrl+A applies.\n");
+                        }
+                        Err(e) => s.output.append(&format!("{e}\n")),
+                    }
+                }
             }
-            busy = false;
+            refresh = Instant::now() - Duration::from_secs(1);
         }
-        if let Ok((result, cursor)) = status_rx.try_recv() {
-            status = result;
-            event_cursor = cursor;
-            status_pending = false;
+        if let Ok((revision, result)) = refresh_rx.try_recv() {
+            pending = false;
+            if revision == s.revision {
+                match result {
+                    Ok(Refresh {
+                        app: next,
+                        view,
+                        stream,
+                        page,
+                        cursor,
+                        history,
+                    }) => {
+                        app = next;
+                        if s.log_repo.is_none() && s.view.is_none() {
+                            s.log_repo = view
+                                .repos
+                                .iter()
+                                .find(|r| r.variant.is_some())
+                                .map(|r| r.name.clone());
+                        }
+                        s.accept_view(view);
+                        if s.stream != stream {
+                            s.logs = Buffer::following();
+                            s.log_cursor = None;
+                            s.stream = stream;
+                        }
+                        match page {
+                            Ok(page) => {
+                                if page.gap {
+                                    s.logs.gap = true;
+                                    s.logs.append("[log gap: resumed retained output]\n");
+                                }
+                                s.log_cursor = Some(page.cursor);
+                                s.logs.append(&page.text);
+                            }
+                            Err(e) => s.logs.replace(&format!("Logs unavailable: {e:#}")),
+                        }
+                        s.event_cursor = cursor;
+                        if !history.is_empty() {
+                            s.output.append(&history);
+                        }
+                    }
+                    Err(error) => s.output.append(&format!("Refresh failed: {error}\n")),
+                }
+            }
         }
-        if refresh.elapsed() >= Duration::from_secs(1) && !status_pending {
-            let app = app.clone();
-            let tx = status_tx.clone();
-            status_pending = true;
-            let cursor = event_cursor;
-            thread::spawn(move || {
-                let mut text = match app.execute(Command::Status, |_| {}) {
-                    Ok(response) => response.text,
-                    Err(error) => error.to_string(),
-                };
-                let cursor = match app.replay(cursor, 1024) {
-                    Ok(lcd_app::Replay::Events { cursor, .. }) => cursor,
-                    Ok(lcd_app::Replay::Resync(snapshot)) => {
-                        text.push_str("History cursor expired; resynchronized snapshot.\n");
-                        snapshot.cursor
-                    }
-                    Err(error) => {
-                        text += &format!("History replay unavailable: {error}\n");
-                        cursor
-                    }
-                };
-                let _ = tx.send((text, cursor));
-            });
+        if !pending && refresh.elapsed() >= Duration::from_millis(250) {
+            pending = true;
             refresh = Instant::now();
+            let next = app.clone();
+            let tx = refresh_tx.clone();
+            let revision = s.revision;
+            let repo = s.log_repo.clone();
+            let old_stream = s.stream.clone();
+            let log_cursor = s.log_cursor;
+            let cursor = s.event_cursor;
+            thread::spawn(move || {
+                let result = (|| -> Result<Refresh> {
+                    let next = next.reconnect().unwrap_or(next);
+                    let view = next.view()?;
+                    let e = next.context().engine();
+                    if let Some(repo) = &repo {
+                        ensure!(
+                            e.profile.repos.contains_key(repo),
+                            "selected log repository removed; choose logs from the palette"
+                        );
+                    }
+                    let path = repo.as_ref().map_or_else(|| e.log(), |r| e.repo_log(r));
+                    let stream = format!("{}:{}:{repo:?}", view.environment, view.generation);
+                    let page = Application::log_page(
+                        &path,
+                        if stream == old_stream {
+                            log_cursor
+                        } else {
+                            None
+                        },
+                    );
+                    let (cursor, history) = match next.replay(cursor, 128) {
+                        Ok(lcd_app::Replay::Events { cursor, events }) => (
+                            cursor,
+                            events
+                                .iter()
+                                .map(|e| {
+                                    format!(
+                                        "[event {}] {:?} {} {}\n",
+                                        e.sequence,
+                                        e.kind,
+                                        e.repo.as_deref().unwrap_or(""),
+                                        e.state.as_deref().unwrap_or("")
+                                    )
+                                })
+                                .collect(),
+                        ),
+                        Ok(lcd_app::Replay::Resync(snapshot)) => (
+                            snapshot.cursor,
+                            format!(
+                                "[history gap: resynchronized snapshot; {} retained operations]\n",
+                                snapshot.operations.len()
+                            ),
+                        ),
+                        Err(error) => (cursor, format!("History unavailable: {error}\n")),
+                    };
+                    Ok(Refresh {
+                        app: next,
+                        view,
+                        stream,
+                        page,
+                        cursor,
+                        history,
+                    })
+                })()
+                .map_err(|e| format!("{e:#}"));
+                let _ = tx.send((revision, result));
+            });
         }
-        let engine = app.context().engine();
-        let steps = lcd_plan::plan(&engine.profile, &engine.variant)?;
-        let titles: Vec<_> = steps.iter().map(|s| s.repo.clone()).collect();
-        selected = selected.min(steps.len() - 1);
-        let step = &steps[selected];
-        let repo = &engine.profile.repos[&step.repo];
-        let urls: Vec<_> = lcd_profile::urls(repo, &step.variant).into_iter().collect();
-        if selected_url >= urls.len() {
-            selected_url = 0;
+        terminal.draw(|f| render::draw(f, &mut s))?;
+        if !event::poll(Duration::from_millis(30))? {
+            continue;
         }
-        let url_text = urls
-            .iter()
-            .enumerate()
-            .map(|(i, (n, u))| format!("{} {n}: {u}", if i == selected_url { ">" } else { " " }))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let evidence = status
-            .lines()
-            .filter(|line| line.starts_with(&format!("{} ", step.repo)))
-            .take(6)
-            .collect::<Vec<_>>()
-            .join("\n");
-        let details = format!(
-            "{}\nVariant: {} · Reload: {:?}\n{}\n{}",
-            engine.root.join(&repo.path).display(),
-            step.variant,
-            repo.variants[&step.variant].reload,
-            evidence,
-            outcome
-        );
-        let details = format!("{details}\n{url_text}");
-        let view = log_views.entry(step.repo.clone()).or_default();
-        let logs = tail(&engine.repo_log(&step.repo), view)
-            .unwrap_or_else(|error| format!("Logs unavailable: {error}. Retry after lcd up."));
-        terminal.draw(|frame| {
-            let areas=Layout::vertical([Constraint::Length(3),Constraint::Length(5),Constraint::Length(11),Constraint::Min(3),Constraint::Length(3)]).split(frame.area());
-            frame.render_widget(Tabs::new(titles.clone()).select(selected).highlight_style(Style::default().fg(Color::Cyan)).block(Block::bordered().title(format!("lcd · {} / {}",engine.profile.name,engine.variant))),areas[0]);
-            frame.render_widget(Paragraph::new(safe_text(&status)).block(Block::bordered().title("Environment")),areas[1]);
-            frame.render_widget(Paragraph::new(safe_text(&details)).wrap(Wrap{trim:false}).block(Block::bordered().title(if busy {"Working …"} else {"Repository"})),areas[2]);
-            let log_lines:Vec<_>=logs.lines().collect();
-            let keep=areas[3].height.saturating_sub(2) as usize;
-            let visible=log_lines[log_lines.len().saturating_sub(keep)..].join("\n");
-            frame.render_widget(Paragraph::new(visible).block(Block::bordered().title("Live logs · attached")),areas[3]);
-            frame.render_widget(Paragraph::new("←/→ repo · Ctrl+U up · Ctrl+D down · Ctrl+P pull · Ctrl+T test · Ctrl+O doctor · Ctrl+S probe · Ctrl+V validate · Ctrl+L plan · Ctrl+B open URL · ↑/↓ URL · Ctrl+H commands · Ctrl+Q detach").wrap(Wrap{trim:true}).block(Block::default().borders(Borders::TOP)),areas[4]);
-        })?;
-        if event::poll(Duration::from_millis(100))?
-            && let Event::Key(key) = event::read()?
-        {
-            if key.kind != KeyEventKind::Press {
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && matches!(key.code, KeyCode::Char('q' | 'c')) {
+            break;
+        }
+        let action = input::handle(key, &mut s, &app, &done_tx);
+        if let Some(command) = action {
+            if s.busy() && !matches!(command, Command::Down) {
+                s.output
+                    .append("Busy; Ctrl+D cancels/down, Ctrl+Q detaches.\n");
                 continue;
             }
-            if key.modifiers.contains(KeyModifiers::CONTROL) {
-                let action = match key.code {
-                    KeyCode::Char('q') | KeyCode::Char('c') => break,
-                    KeyCode::Char('b') => urls.get(selected_url).map(|(name, _)| Command::Open {
-                        repo: step.repo.clone(),
-                        name: name.clone(),
-                    }),
-                    KeyCode::Char('g') => Some(Command::Preview),
-                    KeyCode::Char('a') => reviewed_generation
-                        .take()
-                        .map(|generation| Command::Apply { generation }),
-                    KeyCode::Char('h') => {
-                        outcome = crate::command_help();
-                        None
-                    }
-                    KeyCode::Char(key) => shortcut(key),
-                    _ => None,
-                };
-                if let Some(action) = action
-                    && (!busy || matches!(action, Command::Down))
-                {
-                    busy = true;
-                    outcome = format!("{} running …", action.name());
-                    let app = app.clone();
-                    let tx = tx.clone();
-                    thread::spawn(move || {
-                        let mut output = String::new();
-                        let result = app.execute(action, |event| {
-                            if let Progress::Message { text, .. } = event {
-                                output += &text;
-                                output.push('\n');
-                                bound_text(&mut output);
-                            }
-                        });
-                        let text = match result {
-                            Ok(response) => format!("{output}{}", response.text),
-                            Err(error) => format!("{output}{error}"),
-                        };
-                        let _ = tx.send(text);
-                    });
-                }
-            } else {
-                match key.code {
-                    KeyCode::Down if !urls.is_empty() => {
-                        selected_url = (selected_url + 1) % urls.len()
-                    }
-                    KeyCode::Up if !urls.is_empty() => {
-                        selected_url = (selected_url + urls.len() - 1) % urls.len()
-                    }
-                    KeyCode::Right | KeyCode::Tab => selected = (selected + 1) % steps.len(),
-                    KeyCode::Left | KeyCode::BackTab => {
-                        selected = (selected + steps.len() - 1) % steps.len()
-                    }
-                    _ => {}
-                }
+            if matches!(command, Command::Down) && s.active.values().any(|name| name == "down") {
+                continue;
             }
+            let log_repo = match &command {
+                Command::Logs { repo } => Some(repo.clone()),
+                _ => None,
+            };
+            let id = s.begin(&command);
+            let revision = s.revision;
+            let next = app.clone();
+            let tx = done_tx.clone();
+            let progress = progress_tx.clone();
+            let dropped = dropped.clone();
+            s.output
+                .append(&format!("[request {id}] {} started\n", command.name()));
+            thread::spawn(move || {
+                let result = next
+                    .execute(command, |event| {
+                        let text = match event {
+                            Progress::Started { operation } => {
+                                format!("[request {id}] operation #{operation}\n")
+                            }
+                            Progress::Message { operation, text } => {
+                                format!("[operation #{operation}] {text}\n")
+                            }
+                            Progress::Finished { operation, outcome } => {
+                                format!("[operation #{operation}] {outcome:?}\n")
+                            }
+                        };
+                        if progress.try_send(text).is_err() {
+                            dropped.fetch_add(1, Ordering::Relaxed);
+                        }
+                    })
+                    .map_err(|e| e.to_string());
+                let context = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|r| r.environment.as_ref())
+                    .and_then(|key| next.reconnect_environment(key).ok());
+                let _ = tx.send(Finished::Command {
+                    context,
+                    log_repo,
+                    id,
+                    revision,
+                    result: Box::new(result),
+                });
+            });
         }
     }
     Ok(())
-}
-fn bound_text(text: &mut String) {
-    if text.len() > 32768 {
-        let mut start = text.len() - 32768;
-        while !text.is_char_boundary(start) {
-            start += 1;
-        }
-        text.drain(..start);
-    }
-}
-fn tail(path: &std::path::Path, view: &mut (Option<u64>, String)) -> Result<String> {
-    let page = Application::log_page(path, view.0)?;
-    view.0 = Some(page.cursor);
-    if page.gap {
-        view.1.clear();
-        view.1
-            .push_str("[lcd] log gap: expired output; resumed retained range\n");
-    }
-    view.1.push_str(&page.text);
-    bound_text(&mut view.1);
-    Ok(view.1.clone())
-}
-
-pub(crate) fn shortcut(key: char) -> Option<Command> {
-    match key {
-        'v' => Some(Command::Validate),
-        'u' => Some(Command::Up),
-        'd' => Some(Command::Down),
-        'p' => Some(Command::Pull),
-        't' => Some(Command::Test),
-        'o' => Some(Command::Doctor),
-        's' => Some(Command::Probe),
-        'l' => Some(Command::Plan),
-        _ => None,
-    }
 }

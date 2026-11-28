@@ -20,11 +20,11 @@ Complete these checkpoints in order within the item; keep each change reviewable
 
 ### Bounded dependency-aware reload
 
-Reload reads whole watched files on each poll and restarts the entire graph. Bounded incremental change detection, debounce and dependent-only restart are missing.
+Before 0002, reload retained whole file contents and restarted the whole graph. Bounded metadata scans, quiet debounce and affected-closure restart now implement the contract below.
 
 Replace whole-content snapshots with bounded incremental fingerprints or native watch events behind one watcher interface, including an overflow/rescan path. Explicit watch paths and exclusions prevent generated output loops. Bound scan memory/work and coalesce edits with a documented debounce policy.
 
-Compute the changed service's reverse dependency closure. Stop affected dependents first and restart dependencies first, gating each on readiness. Preserve unaffected services. Coalesce edits during a restart into a subsequent generation rather than launching overlapping restarts. Serialize with operation leases and reconcile changes after paused Git/test operations.
+Compute the changed service's reverse dependency closure. Stop affected dependents first and restart dependencies first, gating each on readiness. Preserve unaffected services. Coalesce edits during a restart into a subsequent reload cycle within the same configuration generation rather than launching overlapping restarts. Serialize with operation leases and reconcile changes after paused Git/test operations.
 
 Native reload owns its service: lcd does not restart it merely because source files changed. Failed managed reload reports the affected state, stops unusable dependents, leaves unaffected services alone and offers retry. Log storage/streams belong to 0007; terminal presentation belongs to 0008.
 
@@ -42,7 +42,7 @@ Allow explicit cross-repo source watch declarations so a consumer can rebuild wh
 
 - One edit burst causes one reload cycle; events during that cycle are neither lost nor executed concurrently.
 - Only the changed managed service and its dependent closure restart, in readiness-respecting order.
-- Native reload services receive no lcd source-change restarts; generated/excluded files cannot create restart loops.
+- Native reload services receive no lcd restarts for their own source changes; they may restart as runtime dependents of an affected service. Generated/excluded files cannot create restart loops.
 - Deleted/renamed files, watch overflow and large files are handled with bounded resources and observable errors.
 
 - Initial up and managed restart both execute ordered builds before launch; a failed/timed-out build cannot launch that repo or its dependents using stale outputs.

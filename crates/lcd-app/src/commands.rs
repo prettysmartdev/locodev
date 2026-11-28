@@ -97,3 +97,45 @@ impl Command {
         }
     }
 }
+
+impl Command {
+    /// Palette/script adapters use the same typed command constructor. Log observer
+    /// controls (follow/cursor) remain separate from the application request.
+    pub fn from_arguments(name: &str, args: &[String]) -> anyhow::Result<Self> {
+        use anyhow::{bail, ensure};
+        let required = match name {
+            "open" => 2,
+            "apply" => 1,
+            "logs" => 0,
+            _ => 0,
+        };
+        ensure!(
+            args.len() >= required && args.len() <= if name == "logs" { 1 } else { required },
+            "{name}: invalid arguments"
+        );
+        Ok(match name {
+            "validate" => Self::Validate,
+            "preview" => Self::Preview,
+            "apply" => Self::Apply {
+                generation: args[0].clone(),
+            },
+            "up" => Self::Up,
+            "down" => Self::Down,
+            "status" => Self::Status,
+            "plan" => Self::Plan,
+            "doctor" => Self::Doctor,
+            "probe" => Self::Probe,
+            "pull" => Self::Pull,
+            "test" => Self::Test,
+            "urls" => Self::Urls,
+            "logs" => Self::Logs {
+                repo: args.first().filter(|s| !s.is_empty()).cloned(),
+            },
+            "open" => Self::Open {
+                repo: args[0].clone(),
+                name: args[1].clone(),
+            },
+            _ => bail!("unknown command {name}"),
+        })
+    }
+}

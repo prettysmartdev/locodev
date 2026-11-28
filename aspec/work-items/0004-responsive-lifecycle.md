@@ -21,7 +21,7 @@ Complete these checkpoints in order within the item; keep each change reviewable
 
 ### Responsive lifecycle control and cancellation
 
-Startup and reload run bounded probes synchronously, delaying status/down. Cancellation during startup and bounded graceful cleanup need a complete shared contract.
+Before 0004, synchronous startup/reload delayed status/down and cancellation was incomplete. The implemented independent control loop and cancellable worker are described in the completion evidence.
 
 Make supervisor control responsive while prerequisites, service launches, readiness checks and reloads execute. Run builds as well as probes through cancellable operation handles and emit phase transitions. Status reads and log observers do not wait on an operation lock.
 
@@ -31,7 +31,7 @@ A duplicate request with the same operation ID returns its existing outcome. Con
 
 ### Repository leases and safe operations while running
 
-Environment locks do not exclude overlapping profiles. Pull/test are blocked for an entire running environment instead of using explicit operation compatibility.
+Before 0004, environment locks did not exclude overlapping profiles and pull/test used blanket refusal. Canonical worktree leases and explicit safe-test compatibility now implement the contract below.
 
 Canonicalize repository/worktree identities and acquire leases in stable order for every affected repo. A conflicting profile receives the owning environment and a recovery action. Acquire the complete lease set before side effects; release partial acquisitions on failure. Distinguish live service ownership from temporary operation mutation leases. Handle aliases, symlinks and Git worktrees explicitly.
 
@@ -41,7 +41,7 @@ Live owner loss uses this item's evidence-based recovery checkpoint; lease age o
 
 ### Supervisor-loss reconciliation and safe ownership recovery
 
-Frontend reconnection works with a live supervisor, but supervisor SIGKILL loses ownership while services may survive. Persistent PIDs and historical running events cannot safely restore control.
+Live-supervisor reconnection works. Supervisor SIGKILL can leave services alive; persistent fences now block replacement launch and provide manual recovery instructions. Persisted PIDs never authorize adoption or signals.
 
 Journal generation and process ownership evidence at spawn, including platform-verifiable process identity and launch context. Reconcile unfinished operations, live supervisor availability, leases and probe observations before admitting a replacement owner. Serialize recovery so competing frontends cannot start duplicate environments.
 
@@ -51,7 +51,7 @@ Detect and report services that escape/daemonize beyond the supported ownership 
 
 ### Profile generations, schema contracts and variant changes
 
-The schema is provisional, and profile edits or different variant selections can mislabel a running environment. Operations currently rely on the profile remaining unchanged.
+Private frozen snapshots and environment-ID control now preserve running identity after source edits/deletion. Schema 1 remains strict and compatible; preview/apply binds reviewed running and proposed generation digests.
 
 Freeze a validated profile snapshot, canonical identity, selected top-level variant and content digest into each runtime generation. Reconnection displays the running snapshot, even if the file/default variant changed. Show desired-versus-running drift explicitly. Status and down must remain available when the profile has been edited, removed or become invalid, through durable environment identity.
 
@@ -107,4 +107,4 @@ Update README/examples and relevant implementation guidance to match shipped beh
 - `make check` passes formatting, warning-free clippy and 48 tests on Linux. Tests cover blocked prerequisite/build/readiness/reload cancellation, cancellation before launch, rollback, lease aliases/disjoint roots/crash fences, deleted snapshots, request replay and storage failure during cleanup. Existing build/reload and evidence suites remain passing.
 - `cargo build --workspace --locked`, `git diff --check`, the existing terminal smoke at two sizes and `scripts/lifecycle-smoke.py` pass. The added smoke exercises safe/unsafe commands, generation preview/apply, invalid/deleted source, initiating-client SIGKILL during readiness, supervisor SIGKILL and simultaneous replacement attempts.
 
-Operational boundaries: all cooperating profiles must use the same data home; separate Git worktrees have independent working-file leases. Arbitrary escaped daemons are unsupported and are never adopted. Recovery fences require verified manual cleanup before removal. Full terminal command discovery/variant selection and incremental/debounced reload remain 0008 and 0002 respectively. macOS verification is supplied by the existing CI matrix rather than claimed as a local run.
+Operational boundaries: all cooperating profiles must use the same data home; separate Git worktrees have independent working-file leases. Arbitrary escaped daemons are unsupported and are never adopted. Recovery fences require verified manual cleanup before removal. Full terminal command discovery/variant selection remains in 0008. Incremental/debounced reload was subsequently completed by 0002. macOS verification is supplied by the existing CI matrix rather than claimed as a local run.

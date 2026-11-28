@@ -2,6 +2,8 @@
 #![cfg(unix)]
 pub mod logs;
 pub mod observations;
+pub mod view;
+use view::RepoState;
 mod watch;
 use anyhow::{Context, Result, bail, ensure};
 use fs2::FileExt;
@@ -33,6 +35,7 @@ mod ownership;
 use ownership::{exited, signal_owned};
 
 pub struct Engine {
+    repo_progress: Mutex<std::collections::BTreeMap<String, view::RepoProgress>>,
     pub profile: Profile,
     pub root: PathBuf,
     pub home: PathBuf,
@@ -59,6 +62,7 @@ impl Engine {
             (h ^ b as u64).wrapping_mul(0x100000001b3)
         });
         Ok(Self {
+            repo_progress: Mutex::new(Default::default()),
             profile,
             root,
             home,
@@ -260,6 +264,9 @@ impl Engine {
     ) -> Result<()> {
         self.check_paths()?;
         let steps = plan(&self.profile, &self.variant)?;
+        for step in &steps {
+            self.set_repo_state(&step.repo, RepoState::Desired, 0);
+        }
         let mut running = Running::default();
         let result = (|| -> Result<()> {
             let mut changes = watch::Changes::new(self.scan()?);
@@ -269,6 +276,7 @@ impl Engine {
             for step in &steps {
                 for command in &self.profile.repos[&step.repo].prerequisites {
                     *phase.lock().unwrap() = format!("{}: prerequisites", step.repo);
+                    self.set_repo_state(&step.repo, RepoState::Prerequisites, 0);
                     let result = observations::execute_cancel(
                         command,
                         &self.root.join(&self.profile.repos[&step.repo].path),
@@ -347,6 +355,9 @@ impl Engine {
                         *phase.lock().unwrap() = "stopping for reload".into();
                         let names: std::collections::BTreeSet<_> =
                             affected.iter().map(|s| s.repo.clone()).collect();
+                        for name in &names {
+                            self.set_repo_state(name, RepoState::Stopping, 0);
+                        }
                         running.stop_selected(&names)?;
                         match self.start(&affected, &mut running, cancelled, capture_error, phase) {
                             Ok(()) => {
@@ -365,6 +376,9 @@ impl Engine {
                                     lcd_store::Outcome::Failed,
                                 )?;
                                 self.record("*", &format!("reload failed: {error:#}"))?;
+                                for name in &names {
+                                    self.set_repo_state(name, RepoState::Degraded, 0);
+                                }
                                 *phase.lock().unwrap() = format!(
                                     "degraded: reload failed for {names:?}: {error:#}; fix inputs and edit a watched file to retry, or lcd down"
                                 );
@@ -383,6 +397,9 @@ impl Engine {
             *phase.lock().unwrap() = "stopping".into();
             Ok(())
         })();
+        for (name, _) in &running.children {
+            self.set_repo_state(name, RepoState::Stopping, 0);
+        }
         running.stop()?;
         result
     }
@@ -408,6 +425,7 @@ impl Engine {
             for (index, build) in variant.build.iter().enumerate() {
                 ensure!(!cancelled.load(Ordering::Relaxed), "startup cancelled");
                 *phase.lock().unwrap() = format!("{}: building", step.repo);
+                self.set_repo_state(&step.repo, RepoState::Building, index + 1);
                 self.record(&step.repo, "building")?;
                 log.lock()
                     .unwrap()
@@ -446,6 +464,7 @@ impl Engine {
             }
             ensure!(!cancelled.load(Ordering::Relaxed), "startup cancelled");
             *phase.lock().unwrap() = format!("{}: starting", step.repo);
+            self.set_repo_state(&step.repo, RepoState::Starting, 0);
             let mut process = process(&variant.command, &cwd);
             process.stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut child = process.spawn().with_context(|| {
@@ -469,6 +488,7 @@ impl Engine {
             running.children.push((step.repo.clone(), child));
             self.journal_child(&step.repo, running.children.last().unwrap().1.id(), &cwd)?;
             if let Some(check) = &variant.ready {
+                self.set_repo_state(&step.repo, RepoState::Readiness, 0);
                 // A readiness probe is bounded; nonzero exit means startup failed.
                 let deadline = Instant::now() + Duration::from_secs(check.timeout_secs);
                 loop {
@@ -521,6 +541,7 @@ impl Engine {
                 );
             }
             self.record(&step.repo, "running")?;
+            self.set_repo_state(&step.repo, RepoState::Running, 0);
         }
         let id = self.active_operation.load(Ordering::Relaxed);
         if id > 0 {

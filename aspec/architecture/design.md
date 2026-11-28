@@ -17,3 +17,5 @@ See [grand architecture](grand-architecture.md) for desired boundaries and contr
 `lcd-engine/control` owns responsive socket service, `leases` owns worktree/operation locks and crash fences, and `generation` owns private runtime snapshots. Child exit inspection uses WNOWAIT until process-group cleanup completes, preventing PID recycling before owned signals. SQLite schema 2 adds transactional request-to-operation identities.
 
 Managed reload uses bounded metadata scans with explicit cross-repo inputs and subtree exclusions. Pure dependency closure and phase plans live in `lcd-plan`; the engine retains unaffected processes/captures, coalesces changes and retries failed closures after subsequent watched edits. CLI/TUI share phase plan output.
+
+`lcd-engine/view` exposes typed live repo phases over the existing control socket. `lcd-app/view` combines them with frozen identity, presence roles and freshness-aware evidence, and returns typed preview tokens. CLI and TUI share that presentation boundary; TUI input, bounded buffers, operation state and rendering are separate small modules. Refresh/progress workers keep terminal IO independent of service lifetime.

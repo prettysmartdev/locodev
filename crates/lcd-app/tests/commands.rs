@@ -182,3 +182,58 @@ fn immutable_snapshot_survives_source_edits_and_replay_observes_completion() {
         _ => panic!("unexpected gap"),
     }
 }
+
+#[test]
+fn typed_preview_variant_selection_and_unknown_live_evidence() {
+    let (dir, app, fake) = fixture(false);
+    let path = dir.path().join("fixture.toml");
+    let source = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{source}\n[variants.other]\napi=\"dev\"\n")).unwrap();
+    let selected = app.select_variant("other").unwrap();
+    assert_eq!(selected.context().engine().variant, "dev");
+    assert!(
+        selected
+            .view()
+            .unwrap()
+            .summary()
+            .contains("proposed variant other")
+    );
+    let preview = selected
+        .execute(Command::Preview, |_| {})
+        .unwrap()
+        .preview
+        .unwrap();
+    assert_eq!(preview.variant, "other");
+    assert!(preview.text.contains(&preview.token));
+    assert!(selected.select_variant("missing").is_err());
+    fs::write(
+        &path,
+        format!("{source}\n[variants.other]\napi=\"dev\"\n# harmless comment\n"),
+    )
+    .unwrap();
+    // A changed command changes the reviewed digest and fails before launch/down.
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("sleep", "different-program"),
+    )
+    .unwrap();
+    assert!(
+        selected
+            .execute(
+                Command::Apply {
+                    generation: preview.token
+                },
+                |_| {}
+            )
+            .unwrap_err()
+            .message
+            .contains("changed since review")
+    );
+    assert!(fake.calls.lock().unwrap().is_empty());
+    let view = app.view().unwrap();
+    assert!(view.live.is_none());
+    assert_eq!(view.repos[0].progress.state, lcd_app::RepoState::Unknown);
+    assert!(view.notice.contains("manual cleanup"));
+}

@@ -331,6 +331,14 @@ fn control_cancels_blocked_build_prerequisite_and_readiness() {
             "status waited for blocked work"
         );
         assert_ne!(client.request("ready").unwrap(), "ready");
+        let view = client.view().unwrap();
+        let expected = match phase {
+            "prerequisite" => lcd_engine::view::RepoState::Prerequisites,
+            "build" | "reload" => lcd_engine::view::RepoState::Building,
+            _ => lcd_engine::view::RepoState::Readiness,
+        };
+        assert_eq!(view.repos["api"].state, expected);
+
         assert!(client.request("down").unwrap().contains("stopped"));
         assert!(
             start.elapsed() < Duration::from_secs(3),
