@@ -1,6 +1,6 @@
 //! Transactional history. Historical observations never establish live ownership.
 pub mod evidence;
-use rusqlite::{Connection, Error, ErrorCode, Transaction, params};
+use rusqlite::{Connection, Error, ErrorCode, OptionalExtension, Transaction, params};
 use std::{fmt, path::Path, time::Duration};
 
 pub const RETAIN: i64 = 1024;
@@ -137,7 +137,7 @@ impl Store {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(2))?;
         let version: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 1 {
+        if version > 2 {
             return Err(StoreError {
                 kind: Failure::Migration,
                 detail: format!("unsupported schema {version}; use a compatible lcd version"),
@@ -155,11 +155,39 @@ impl Store {
                 PRAGMA user_version=1;")?;
             tx.commit()?;
         }
+        if version < 2 {
+            let tx = db.transaction()?;
+            tx.execute_batch("CREATE TABLE requests (environment TEXT NOT NULL, request TEXT NOT NULL, operation INTEGER NOT NULL, PRIMARY KEY(environment,request)); PRAGMA user_version=2;")?;
+            tx.commit()?;
+        }
         db.pragma_update(None, "journal_mode", "WAL")?;
         Ok(Self(db))
     }
     pub fn begin(&mut self, g: &Generation, command: &str) -> Result<i64> {
-        let tx = self.0.transaction()?;
+        Ok(self.begin_request(g, command, None)?.0)
+    }
+    /// Atomically deduplicate a caller supplied request ID with its operation intent.
+    pub fn begin_request(
+        &mut self,
+        g: &Generation,
+        command: &str,
+        request: Option<&str>,
+    ) -> Result<(i64, Option<Outcome>)> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if let Some(request) = request {
+            let previous = tx.query_row("SELECT o.id,o.outcome,o.generation,o.command FROM requests r JOIN operations o ON r.operation=o.id WHERE r.environment=?1 AND r.request=?2", params![g.environment,request], |r| Ok((r.get::<_,i64>(0)?, r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?))).optional()?;
+            if let Some((id, outcome, generation, action)) = previous {
+                if generation != g.id || action != command {
+                    return Err(StoreError {
+                        kind: Failure::Unavailable,
+                        detail: "request ID already belongs to another command/generation".into(),
+                    });
+                }
+                return Ok((id, Some(Outcome::parse(&outcome))));
+            }
+        }
         // Never silently evict uncertain effects. Refuse new work when reconciliation is needed.
         tx.execute("DELETE FROM operations WHERE environment=?1 AND outcome!='uncertain' AND id NOT IN (SELECT id FROM operations WHERE environment=?1 ORDER BY id DESC LIMIT 1023)", [&g.environment])?;
         let count: i64 = tx.query_row(
@@ -189,16 +217,38 @@ impl Store {
         // Intent without a terminal observation is uncertain, including after a crash.
         tx.execute("INSERT INTO operations(environment,generation,command,outcome) VALUES (?1,?2,?3,'uncertain')", params![g.environment,g.id,command])?;
         let id = tx.last_insert_rowid();
+        if let Some(request) = request {
+            tx.execute(
+                "INSERT INTO requests VALUES (?1,?2,?3)",
+                params![g.environment, request, id],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM requests WHERE operation NOT IN (SELECT id FROM operations)",
+            [],
+        )?;
         if command == "up" || command == "down" {
             tx.execute("INSERT INTO desired VALUES (?1,?2,?3) ON CONFLICT(environment) DO UPDATE SET generation=excluded.generation,state=excluded.state",params![g.environment,g.id,if command=="up" {"running"}else{"stopped"}])?;
         }
         append(&tx, &g.environment, Some(id), "intent")?;
         tx.commit()?;
-        Ok(id)
+        Ok((id, None))
     }
     pub fn finish(&mut self, environment: &str, id: i64, outcome: Outcome) -> Result<()> {
         let tx = self.0.transaction()?;
         let changed = tx.execute("UPDATE operations SET outcome=?1 WHERE id=?2 AND environment=?3 AND outcome='uncertain'", params![outcome.name(),id,environment])?;
+        if changed == 0 {
+            let previous: Option<String> = tx
+                .query_row(
+                    "SELECT outcome FROM operations WHERE id=?1 AND environment=?2",
+                    params![id, environment],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if previous.as_deref() == Some(outcome.name()) {
+                return Ok(());
+            }
+        }
         if changed != 1 {
             return Err(StoreError {
                 kind: Failure::Unavailable,

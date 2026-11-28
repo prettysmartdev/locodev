@@ -1,7 +1,7 @@
 # Work Item: Task
 
 Title: Reliable lifecycle, ownership and recovery
-Status: planned
+Status: complete
 Depends on: 0001, 0007
 
 ## Summary
@@ -97,3 +97,14 @@ Follow the [grand architecture](../architecture/grand-architecture.md). The work
 ## Documentation
 
 Update README/examples and relevant implementation guidance to match shipped behavior. Record verification and remaining acceptance cases here; keep the grand architecture purely about the ideal end state.
+
+## Completion evidence
+
+- The socket/control loop is independent of the lifecycle worker. Cancellable finite commands cover prerequisites, builds and readiness, including managed reload. `down` cleans owned groups before releasing leases and acknowledging; failures remain visible. Exit inspection keeps children unreaped with WNOWAIT until group signals finish, so recycled persisted PIDs are never used.
+- Sorted canonical worktree leases exclude overlapping profiles and aliases. Temporary mutation leases coexist only with explicitly declared safe tests; unsafe commands return a stop/run/restart plan. No active watcher sees unsafe mutation because those operations require explicit shutdown. Per-repo command outcomes survive failures.
+- Crash fences precede service effects and survive supervisor death. Spawn journals include generation, cwd and available platform identity evidence. Recovery deliberately implements the acceptance criterion's **unknown/unowned/manual recovery** branch, not automatic adoption. Missing identity, stale sockets, old PIDs and competing recovery attempts cannot authorize signals or duplicate launch. Foreground process-group ownership remains mandatory.
+- Private frozen snapshots survive source edits/deletion. Shared preview/apply validates the entire desired graph and binds the reviewed running/proposed digests; conditional down rejects a changed running generation. Previous snapshots survive partial failure. CLI environment IDs and TUI reconnection retain control/details. Schema 1 remains compatible; the optional safe-test capability is validated and documented. SQLite migration 2 adds atomic request-ID deduplication within retained history.
+- `make check` passes formatting, warning-free clippy and 48 tests on Linux. Tests cover blocked prerequisite/build/readiness/reload cancellation, cancellation before launch, rollback, lease aliases/disjoint roots/crash fences, deleted snapshots, request replay and storage failure during cleanup. Existing build/reload and evidence suites remain passing.
+- `cargo build --workspace --locked`, `git diff --check`, the existing terminal smoke at two sizes and `scripts/lifecycle-smoke.py` pass. The added smoke exercises safe/unsafe commands, generation preview/apply, invalid/deleted source, initiating-client SIGKILL during readiness, supervisor SIGKILL and simultaneous replacement attempts.
+
+Operational boundaries: all cooperating profiles must use the same data home; separate Git worktrees have independent working-file leases. Arbitrary escaped daemons are unsupported and are never adopted. Recovery fences require verified manual cleanup before removal. Full terminal command discovery/variant selection and incremental/debounced reload remain 0008 and 0002 respectively. macOS verification is supplied by the existing CI matrix rather than claimed as a local run.
