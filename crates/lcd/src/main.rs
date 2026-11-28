@@ -45,6 +45,18 @@ struct Args {
 }
 #[derive(Subcommand, Clone)]
 enum Action {
+    /// Coordinated Git: inspect/prepare/show/save/commit/push/pr/links
+    Git {
+        action: String,
+        group: String,
+        input: String,
+    },
+    #[command(hide = true)]
+    GitWorker {
+        group: String,
+        phase: String,
+        revision: i64,
+    },
     /// Statically check all profile variants; requires --profile, executes no commands
     Validate,
     /// Preview a validated default-variant generation change
@@ -111,7 +123,10 @@ fn entry() -> Result<()> {
     }
     if let Some(root) = &args.snapshot_root {
         ensure!(
-            matches!(args.command, Some(Action::Supervise)),
+            matches!(
+                args.command,
+                Some(Action::Supervise | Action::GitWorker { .. })
+            ),
             "snapshot input is only for supervise"
         );
         let mut source = String::new();
@@ -132,6 +147,15 @@ fn entry() -> Result<()> {
             source,
         )?;
         let context = context.with_operation(args.operation_id);
+        if let Some(Action::GitWorker {
+            group,
+            phase,
+            revision,
+        }) = args.command
+        {
+            return Application::new(context, Arc::new(System), Arc::new(System))
+                .git_worker(&group, &phase, revision);
+        }
         return supervise(context.engine());
     }
     let cwd = std::env::current_dir()?;
@@ -143,8 +167,24 @@ fn entry() -> Result<()> {
     };
     let app = Application::new(context, Arc::new(System), Arc::new(System));
     match args.command.unwrap_or(Action::Tui) {
+        Action::Git {
+            action,
+            group,
+            input: _,
+        } if action == "edit" => {
+            let command = cli::edit_git(&app, &group)?;
+            println!(
+                "{}",
+                safe_text(&cli::execute(&app, command, args.request_id.as_deref())?.text)
+            );
+        }
         Action::Tui => tui::run(app)?,
         Action::Supervise => supervise(app.context().engine())?,
+        Action::GitWorker {
+            group,
+            phase,
+            revision,
+        } => app.git_worker(&group, &phase, revision)?,
         action => {
             let (cursor, print_cursor) = match &action {
                 Action::Logs {
@@ -246,6 +286,16 @@ fn select_profile(args: &Args, home: &Path, cwd: &Path) -> Result<PathBuf> {
 }
 fn request(action: Action) -> Command {
     match action {
+        Action::Git {
+            action,
+            group,
+            input,
+        } => Command::Git {
+            action,
+            group,
+            input,
+        },
+        Action::GitWorker { .. } => unreachable!("internal worker"),
         Action::Preview => Command::Preview,
         Action::Apply { generation } => Command::Apply { generation },
         Action::Validate => Command::Validate,
@@ -354,6 +404,7 @@ mod tests {
         let cli = Args::command();
         for command in lcd_app::CATALOGUE {
             let args: Vec<String> = match command.name {
+                "git" => vec!["show".into(), "group".into(), "".into()],
                 "open" => vec!["api".into(), "web".into()],
                 "apply" => vec!["review-token".into()],
                 "logs" => vec!["api".into()],

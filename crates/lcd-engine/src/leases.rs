@@ -2,11 +2,26 @@
 use crate::*;
 use std::collections::BTreeSet;
 
-pub(crate) struct Leases {
+pub struct Leases {
     _files: Vec<File>,
     markers: Vec<PathBuf>,
 }
 impl Leases {
+    /// Detached single-threaded workers pass locks to Git children. If the
+    /// worker dies, surviving children retain exclusion until they exit.
+    pub fn protect_children(&self) -> Result<()> {
+        use std::os::fd::AsRawFd;
+        for file in &self._files {
+            let fd = file.as_raw_fd();
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+            ensure!(
+                flags >= 0
+                    && unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } >= 0,
+                "cannot pass mutation lease to child"
+            );
+        }
+        Ok(())
+    }
     pub fn release(&mut self) -> Result<()> {
         for path in &self.markers {
             fs::remove_file(path)?;
@@ -21,6 +36,11 @@ impl Engine {
     }
     pub(crate) fn safe_test_leases(&self) -> Result<Leases> {
         self.acquire_leases(false, true)
+    }
+    /// Managed Git shares worktree exclusion with lifecycle operations and also
+    /// serializes refs/index metadata across linked worktrees.
+    pub fn git_leases(&self) -> Result<Leases> {
+        self.acquire_leases(false, false)
     }
     fn acquire_leases(&self, service: bool, safe: bool) -> Result<Leases> {
         let mut paths = BTreeSet::new();
@@ -41,6 +61,15 @@ impl Engine {
                 path = PathBuf::from(git.diagnostic.trim()).canonicalize()?;
             }
             // Separate worktrees have independent working files. Aliases/symlinks collide.
+            if !service
+                && !safe
+                && let Ok(common) = crate::git::text(
+                    &path,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                )
+            {
+                paths.insert(PathBuf::from(common).canonicalize()?);
+            }
             paths.insert(path);
         }
         let mut result = Leases {
@@ -189,6 +218,34 @@ command={{argv=["sleep","60"]}}
             "dev".into(),
         )
         .unwrap()
+    }
+    #[test]
+    fn linked_worktrees_share_mutation_exclusion() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        fs::create_dir(&path).unwrap();
+        crate::git::run(&path, &["init", "-b", "main"]).unwrap();
+        crate::git::run(
+            &path,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "initial",
+            ],
+        )
+        .unwrap();
+        crate::git::run(&path, &["worktree", "add", "-b", "other", "../b"]).unwrap();
+        let a = engine(dir.path(), "a.toml", "a");
+        let b = engine(dir.path(), "b.toml", "b");
+        let first = a.git_leases().unwrap();
+        assert!(b.git_leases().is_err());
+        drop(first);
+        assert!(b.git_leases().is_ok());
     }
     #[test]
     fn aliases_conflict_disjoint_proceed_and_loss_never_allows_takeover() {

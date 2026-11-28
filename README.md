@@ -121,7 +121,7 @@ Typed snapshots retain kind, subject, configuration generation, timestamp, outco
 
 Commands must remain foreground processes in their original process group; arbitrary daemon adoption is unsupported. Terminal search covers bounded retained content. Reload uses bounded metadata polling and quiet debounce; transient changes between scans are not guaranteed to be observed. Recovery deliberately requires manual verification after supervisor loss; it never signals a persisted PID.
 
-[Coordinated Git](aspec/work-items/0003-coordinated-git.md) is specified for the next pass: per-repo origin operations, shared branch names with overrides, commit/PR editors, recoverable group pushes, and linked draft PRs. These commands are not shipped yet.
+[Coordinated Git](aspec/coordinated-git.md) provides durable groups, reviewed whole-file commits, shared branch names with per-repo overrides, detached resumable pushes, inline CLI/TUI commit and PR drafts, and linked draft PRs. Start with `lcd git prepare GROUP BRANCH`, author with `lcd git edit GROUP ''`, and review with `lcd git show GROUP ''`. Commit/push/PR/link actions require the current reviewed group revision. Group operations are not atomic across origins; successful per-repo outcomes survive failures and frontend loss.
 
 ## Development
 
