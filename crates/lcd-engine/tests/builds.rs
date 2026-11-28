@@ -113,14 +113,18 @@ fn startup_and_reload_build_before_launch_and_failed_rebuild_does_not_launch() {
     fs::write(temp.path().join("api/input"), "fail").unwrap();
     wait_until(|| worker.thread.as_ref().unwrap().is_finished());
     let error = worker.thread.take().unwrap().join().unwrap().unwrap_err();
-    assert!(error.to_string().contains("build step 1 failed"));
+    assert!(
+        error.to_string().contains("build step 1 failed"),
+        "{error:#}"
+    );
     assert_eq!(
         fs::read_to_string(temp.path().join("api/started")).unwrap(),
         "second"
     );
     assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
     assert!(
-        fs::read_to_string(client.repo_log("api"))
+        lcd_engine::logs::read(&client.repo_log("api"), None)
+            .map(|p| p.text)
             .unwrap()
             .contains("build failed")
     );
@@ -143,7 +147,10 @@ fn initial_build_failure_never_launches_service() {
     let error = engine
         .supervise(Arc::new(AtomicBool::new(false)))
         .unwrap_err();
-    assert!(error.to_string().contains("build step 1 failed"));
+    assert!(
+        error.to_string().contains("build step 1 failed"),
+        "{error:#}"
+    );
     assert!(!temp.path().join("api/pid").exists());
     assert!(!temp.path().join("api/builds").exists());
 }
