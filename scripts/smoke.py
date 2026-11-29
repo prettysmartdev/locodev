@@ -57,7 +57,7 @@ dependencies={api="dev"}
                 p.kill();p.wait(timeout=4);os.close(master)
                 raise AssertionError('TUI failed to render logs')
             if crash:p.kill()
-            else:os.write(master,b'\x11')
+            else:os.write(master,b'\x11\x11')
             p.wait(timeout=4);os.close(master)
             assert 'web:dev' in cli('status'), 'frontend exit stopped services'
         assert 'stopped' in cli('down')

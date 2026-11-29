@@ -61,31 +61,45 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         cli('up')
         terminal = Terminal(base + ['tui'], root)
         terminal.expect(b'log-line-99')
+        terminal.send(b'\x11')
+        terminal.expect(b'Confirm detach')
+        assert terminal.process.poll() is None, 'first Ctrl+Q detached'
+        terminal.send(b'\x1b')
+        terminal.expect(b'Live logs')
+        assert terminal.process.poll() is None, 'Esc detached'
         terminal.send(b'f/line-50\r')
         terminal.expect(b'search retained: line-50')
-        terminal.send(b'\t\x1b[17~\x1b[17~')  # presence repo; logs -> output -> details
+        terminal.send(b'\x04\x1b[17~\x1b[17~')  # presence repo; logs -> output -> details
         terminal.expect(b'present-only')
-        terminal.send(b'\x08')  # Ctrl+H is reported as Backspace by terminals
+        terminal.send(b'\x10')  # Ctrl+P opens fuzzy palette
         terminal.expect(b'Commands')
-        terminal.send(b'\x1b[F\r')  # End selects variant
+        terminal.send(b'vrnt\r')  # End selects variant
         terminal.expect(b'Available:')
         terminal.send(b'other\r')
         terminal.expect(b'Variant selected for review')
         terminal.send(b'\x07')
         terminal.expect(b'Stop generation')
-        terminal.send(b'\x01')
+        terminal.send(b'\x10apply\r')
         until(lambda: 'variant other' in cli('status'), terminal)
         terminal.expect(b'0 active')
         terminal.resize(12, 40)
-        terminal.send(b'\x08')
+        terminal.send(b'\x10')
         terminal.expect(b'Commands')
         terminal.send(b'\x1b')
-        terminal.expect(b'Ctrl+H palette')
+        terminal.expect(b'Ctrl+P palette')
         terminal.send(b'\x14')  # Ctrl+T: progress must render before command completion
         until(lambda: (root / 'api/test.pid').exists(), terminal)
         terminal.send(b'\x1b[17~\x1b[17~')  # details -> logs -> output
         terminal.expect(b'test')
-        terminal.send(b'\x04')  # down remains accessible while test observer is busy
+        terminal.send(b'\x03')  # confirmation remains accessible while busy
+        terminal.expect(b'Confirm shutdown')
+        assert list((home / 'data').glob('*.owner')), 'first Ctrl+C stopped services'
+        terminal.send(b'\x1b')
+        terminal.expect(b'Operation output')
+        assert list((home / 'data').glob('*.owner')), 'Esc stopped services'
+        terminal.send(b'\x03')
+        terminal.expect(b'Confirm shutdown')
+        terminal.send(b'\x03')
         until(lambda: not list((home / 'data').glob('*.owner')), terminal)
         (root / 'api/release').write_text('release')
         terminal.close()

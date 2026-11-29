@@ -2,7 +2,7 @@
 
 ## Log retention
 
-Service stdout/stderr are drained independently of observers into private (0700 directories, 0600 files) sanitized streams. Each repository and configuration generation retains at most four 256 KiB segments (1 MiB); supervisor diagnostics have the same default budget. Optional top-level `logs = { segment_bytes = 65536, files = 4 }` lowers the service budget. Validation requires 1024–262144 bytes per segment and 1–4 files. Rotation removes the oldest segment before allocating its replacement. Existing bootstrap `.log` files are left untouched and are no longer written.
+Service stdout/stderr are drained independently of observers into private (0700 directories, 0600 files) UTF-8 terminal streams. Each repository and configuration generation retains at most four 256 KiB segments (1 MiB); supervisor diagnostics have the same default budget. Optional top-level `logs = { segment_bytes = 65536, files = 4 }` lowers the service budget. Validation requires 1024–262144 bytes per segment and 1–4 files. Rotation removes the oldest segment before allocating its replacement. Existing bootstrap `.log` files are left untouched and are no longer written.
 
 ## Follow and resume logs
 
@@ -10,7 +10,7 @@ CLI follow and TUI use the same 32 KiB replay pages. Slow or disconnected reader
 
 ## Output capture and failures
 
-UTF-8 is decoded incrementally during capture, invalid bytes become replacement characters, and ESC/C0/C1 controls other than newline/tab are removed before storage and again before display. Escape payloads may appear as inert text. Raw binary/control diagnostics are **not retained**; inspect sanitized segment files through `lcd logs` or the shared `Application::log_page` API. Disk or pipe failures appear in live status as capture failures; output is drained and discarded while storage fails, without claiming durable capture. Read failures are reported for retry. Attaching never grants stdin/PTY access or owns service lifetime.
+UTF-8 is decoded incrementally during capture and invalid bytes become replacement characters. Terminal sequences are retained for the TUI's vt100 emulator, which renders indexed/truecolor, text attributes, cursor movement, erasure and wide characters without forwarding controls to the host terminal. OSC clipboard/title sequences have no host effects. CLI output and diagnostics still use the sanitized `Application::log_page` API; `terminal_log_page` is exclusively for emulator consumers. Older captured logs cannot recover previously stripped colors. Disk or pipe failures appear in live status as capture failures; output is drained and discarded while storage fails, without claiming durable capture. Read failures are reported for retry. Attaching never grants stdin/PTY access or owns service lifetime.
 
 ## Check prerequisites and repository state
 

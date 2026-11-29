@@ -37,6 +37,8 @@ lcd down                       # stop services when you're done
 
 See the [setup guide](docs/01-getting-started.md) for workspace paths and your first session, or use the [profile-authoring skill](skills/locodev/SKILL.md) to configure your repositories with an agent.
 
+The [terminal interface](docs/04-terminal-interface.md) has live repository status tabs, bottom status pills and full-color terminal logs. Use Ctrl+A/Ctrl+D to switch repositories and Ctrl+P to fuzzy-search commands. Ctrl+C opens shutdown confirmation (Ctrl+C again confirms, Esc cancels); Ctrl+Q opens detach confirmation (Ctrl+Q again confirms, Esc cancels; services keep running).
+
 ## Learn more
 
 - [Ordered user guide](docs/README.md) — setup, configuration, everyday use and recovery.

@@ -415,8 +415,6 @@ mod tests {
         for (key, name) in [
             ('v', "validate"),
             ('u', "up"),
-            ('d', "down"),
-            ('p', "pull"),
             ('t', "test"),
             ('o', "doctor"),
             ('s', "probe"),

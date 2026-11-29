@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 pub enum Modal {
     #[default]
     None,
-    Palette(usize),
+    Palette {
+        index: usize,
+        query: String,
+    },
     GitEditor {
         group: String,
         text: String,
@@ -18,7 +21,13 @@ pub enum Modal {
         text: String,
     },
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confirmation {
+    Shutdown,
+    Detach,
+}
 pub struct State {
+    pub confirmation: Option<Confirmation>,
     pub draft_status: String,
     pub view: Option<View>,
     pub selected: String,
@@ -39,6 +48,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            confirmation: None,
             draft_status: "saved".into(),
             view: None,
             selected: String::new(),
