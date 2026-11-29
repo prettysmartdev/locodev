@@ -58,9 +58,52 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
 
     terminal = None
     try:
-        cli('up')
         terminal = Terminal(base + ['tui'], root)
+        terminal.expect(b'Live logs')
+        terminal.send(b'\x15')
+        terminal.expect(b'Confirm start')
+        assert not list((home / 'data').glob('*.owner')), 'Ctrl+U started without confirmation'
+        terminal.send(b'\x1b')
+        until(lambda: 'Confirm start' not in ' '.join(''.join(row) for row in terminal.screen), terminal)
+        assert not list((home / 'data').glob('*.owner')), 'Esc started services'
+        terminal.send(b'\x15')
+        terminal.expect(b'Confirm start')
+        terminal.send(b'\r')
         terminal.expect(b'log-line-99')
+        def close_dialog(title):
+            terminal.send(b'\x1b')
+            until(lambda: title not in ' '.join(''.join(row) for row in terminal.screen), terminal)
+            terminal.expect(b'Live logs')
+
+        terminal.send(b'\x13')  # enlarge operation output
+        terminal.expect(b'Operation output')
+        terminal.send(b'\x13')  # restore logs
+        terminal.send(b'\x07')
+        terminal.expect(b'Git operations')
+        terminal.send(b'\x1b[B')
+        terminal.expect(b'New change')
+        close_dialog('Git operations')
+        terminal.send(b'\x0f')
+        terminal.expect(b'Profile URLs')
+        terminal.expect(b'http://localhost:3456/app')
+        close_dialog('Profile URLs')
+        terminal.send(b'\x10git\r')
+        terminal.expect(b'Git operations')
+        close_dialog('Git operations')
+        terminal.send(b'\x10urls\r')
+        terminal.expect(b'Profile URLs')
+        close_dialog('Profile URLs')
+        terminal.send(b'\x03')
+        terminal.expect(b'Confirm shutdown')
+        terminal.send(b'\r')  # stop but keep the TUI open
+        until(lambda: not list((home / 'data').glob('*.owner')), terminal)
+        terminal.expect(b'0 active')
+        assert terminal.process.poll() is None, 'Enter shutdown exited the TUI'
+        terminal.send(b'\x15')
+        terminal.expect(b'Confirm start')
+        terminal.send(b'\r')
+        until(lambda: bool(list((home / 'data').glob('*.owner'))), terminal)
+        terminal.expect(b'0 active')
         terminal.send(b'\x11')
         terminal.expect(b'Confirm detach')
         assert terminal.process.poll() is None, 'first Ctrl+Q detached'
@@ -77,7 +120,7 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.expect(b'Available:')
         terminal.send(b'other\r')
         terminal.expect(b'Variant selected for review')
-        terminal.send(b'\x07')
+        terminal.send(b'\x10preview\r')
         terminal.expect(b'Stop generation')
         terminal.send(b'\x10apply\r')
         until(lambda: 'variant other' in cli('status'), terminal)
@@ -90,7 +133,7 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.send(b'\x14')  # Ctrl+T: progress must render before command completion
         until(lambda: (root / 'api/test.pid').exists(), terminal)
         terminal.send(b'\x1b[17~\x1b[17~')  # details -> logs -> output
-        terminal.expect(b'test')
+        terminal.expect(b'1 active')  # full command text may wrap outside this tiny viewport
         terminal.send(b'\x03')  # confirmation remains accessible while busy
         terminal.expect(b'Confirm shutdown')
         assert list((home / 'data').glob('*.owner')), 'first Ctrl+C stopped services'
@@ -101,6 +144,8 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.expect(b'Confirm shutdown')
         terminal.send(b'\x03')
         until(lambda: not list((home / 'data').glob('*.owner')), terminal)
+        until(lambda: terminal.process.poll() is not None, terminal)
+        assert terminal.process.returncode == 0, 'confirmed shutdown did not exit cleanly'
         (root / 'api/release').write_text('release')
         terminal.close()
         terminal = None

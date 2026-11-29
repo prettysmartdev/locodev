@@ -592,3 +592,42 @@ fn staged_deletions_commit_only_reviewed_files_and_preserve_other_staging() {
         );
     }
 }
+
+#[test]
+fn typed_authoring_lists_changes_and_preserves_selection_and_unusual_paths() {
+    let (_dir, app) = fixture();
+    assert!(app.git_groups().unwrap().is_empty());
+    let command = app.new_git_group("feature/forms".into());
+    let Command::Git {
+        action,
+        group: id,
+        input,
+    } = command
+    else {
+        panic!()
+    };
+    app.git_command(&action, &id, &input).unwrap();
+    let groups = app.git_groups().unwrap();
+    assert_eq!(groups[0].0, id);
+    assert_eq!(groups[0].1.branch, "feature/forms");
+    let edit = app.git_edit(&id).unwrap();
+    assert!(
+        edit.files[0]
+            .iter()
+            .any(|f| f.path == "-odd\nname" && f.selectable)
+    );
+    assert!(
+        edit.files[0]
+            .iter()
+            .any(|f| f.path == "untracked" && !f.selectable)
+    );
+    let mut draft = edit.group;
+    draft.repos.remove(1);
+    draft.repos[0].message = "Title\n\nMultiline body".into();
+    app.save_git_draft(&id, &toml::to_string(&draft).unwrap())
+        .unwrap();
+    let restored = app.git_edit(&id).unwrap();
+    assert_eq!(restored.included, vec![true, false]);
+    assert_eq!(restored.group.repos[0].message, "Title\n\nMultiline body");
+    assert_eq!(app.git_group(&id).unwrap().revision, draft.revision);
+}

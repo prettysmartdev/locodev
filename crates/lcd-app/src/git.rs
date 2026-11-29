@@ -4,6 +4,8 @@ pub use lcd_engine::gh::GitHost;
 use lcd_engine::git::{Repository, review, selected_tree};
 pub use lcd_store::groups::{Group, Repo};
 mod policy;
+mod presentation;
+pub use presentation::{GitEdit, GitFile};
 mod submission;
 mod worker;
 use policy::*;

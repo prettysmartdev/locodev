@@ -10,11 +10,10 @@ pub enum Modal {
         index: usize,
         query: String,
     },
-    GitEditor {
-        group: String,
-        text: String,
-        cursor: usize,
-    },
+    GitMenu(usize),
+    GitResult,
+    Urls(usize),
+    Git(Box<super::git_ui::Screen>),
     Input {
         action: String,
         fields: Vec<String>,
@@ -23,11 +22,18 @@ pub enum Modal {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirmation {
+    Up,
+    Down,
     Shutdown,
     Detach,
 }
 pub struct State {
     pub confirmation: Option<Confirmation>,
+    pub output_large: bool,
+    pub pane_areas: [ratatui::layout::Rect; 3],
+    pub git_output: Buffer,
+    pub git_epoch: u64,
+    pub git_selected: Option<String>,
     pub draft_status: String,
     pub view: Option<View>,
     pub selected: String,
@@ -49,6 +55,11 @@ impl Default for State {
     fn default() -> Self {
         Self {
             confirmation: None,
+            output_large: false,
+            pane_areas: [ratatui::layout::Rect::default(); 3],
+            git_output: Buffer::default(),
+            git_epoch: 0,
+            git_selected: None,
             draft_status: "saved".into(),
             view: None,
             selected: String::new(),

@@ -412,14 +412,7 @@ mod tests {
     use clap::CommandFactory;
     #[test]
     fn cli_and_tui_translate_to_the_same_requests() {
-        for (key, name) in [
-            ('v', "validate"),
-            ('u', "up"),
-            ('t', "test"),
-            ('o', "doctor"),
-            ('s', "probe"),
-            ('l', "plan"),
-        ] {
+        for (key, name) in [('v', "validate"), ('t', "test"), ('l', "plan")] {
             let parsed = Args::try_parse_from(["lcd", name]).unwrap();
             assert_eq!(
                 request(parsed.command.unwrap()),

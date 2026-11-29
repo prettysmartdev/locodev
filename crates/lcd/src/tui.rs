@@ -1,17 +1,22 @@
 mod buffer;
 mod chrome;
+mod dialogs;
 mod drafts;
 mod input;
 mod palette;
 #[cfg(test)]
 pub(crate) use input::shortcut;
+mod git_ui;
 mod render;
 mod state;
+mod text_editor;
 use anyhow::{Result, ensure};
 use buffer::Buffer;
 use crossterm::{
     cursor::Show,
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -33,7 +38,12 @@ struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), Show, LeaveAlternateScreen);
+        let _ = execute!(
+            io::stdout(),
+            Show,
+            DisableMouseCapture,
+            LeaveAlternateScreen
+        );
     }
 }
 struct Refresh {
@@ -46,9 +56,9 @@ struct Refresh {
     history: String,
 }
 enum Finished {
-    Draft {
-        group: String,
-        text: Result<String, String>,
+    Git {
+        epoch: u64,
+        screen: Box<git_ui::Screen>,
     },
     Command {
         id: u64,
@@ -56,6 +66,7 @@ enum Finished {
         result: Box<Result<Response, String>>,
         context: Option<Application>,
         log_repo: Option<Option<String>>,
+        git: Option<(String, String)>,
     },
     Variant(Result<Application, String>),
 }
@@ -75,12 +86,13 @@ pub fn run(mut app: Application) -> Result<()> {
     let drafts = drafts::Drafts::new();
     let mut deferred = None;
     let mut detaching = false;
+    let mut exit_after_down = false;
     enable_raw_mode()?;
     let _restore = Restore;
-    execute!(io::stdout(), EnterAlternateScreen)?;
+    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut s = State::default();
-    s.output.append("Ctrl+P opens every command. Ctrl+G preview · palette → apply · Ctrl+C confirms shutdown in two presses. Ctrl+Q confirms detach in two presses.\n");
+    s.output.append("Ctrl+P opens every command. Ctrl+G git · Ctrl+U start · Ctrl+O URLs · Ctrl+S resize · palette → apply · Ctrl+C: Enter stops services; Ctrl+C again stops and exits. Ctrl+Q confirms detach in two presses.\n");
     let (done_tx, done_rx) = mpsc::channel();
     let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
     let dropped = Arc::new(AtomicUsize::new(0));
@@ -100,17 +112,12 @@ pub fn run(mut app: Application) -> Result<()> {
         }
         for done in done_rx.try_iter() {
             match done {
-                Finished::Draft { group, text } => {
+                Finished::Git { epoch, screen } => {
                     s.active.remove(&0);
-                    match text {
-                        Ok(text) => {
-                            s.modal = Modal::GitEditor {
-                                group,
-                                text,
-                                cursor: 0,
-                            }
-                        }
-                        Err(e) => s.output.append(&e),
+                    if epoch == s.git_epoch
+                        && matches!(&s.modal, Modal::Git(screen) if matches!(**screen, git_ui::Screen::Loading))
+                    {
+                        s.modal = Modal::Git(screen);
                     }
                 }
 
@@ -120,8 +127,19 @@ pub fn run(mut app: Application) -> Result<()> {
                     result,
                     context,
                     log_repo,
+                    git,
                 } => {
                     let result = *result;
+                    if exit_after_down && s.active.get(&id).is_some_and(|name| name == "down") {
+                        exit_after_down = false;
+                        if result.is_ok() {
+                            detaching = true;
+                        } else {
+                            s.output.append(
+                                "Shutdown failed; staying open so you can inspect and retry.\n",
+                            );
+                        }
+                    }
                     if revision == s.revision
                         && result.is_ok()
                         && let Some(repo) = log_repo
@@ -135,7 +153,25 @@ pub fn run(mut app: Application) -> Result<()> {
                         app = next;
                     }
                     let preview = result.as_ref().ok().and_then(|r| r.preview.clone());
+                    if s.active.get(&id).is_some_and(|name| name == "git") {
+                        let text = match &result {
+                            Ok(response) => {
+                                format!("SUCCESS / REVIEW\n{}", response.text)
+                            }
+                            Err(error) => {
+                                format!("ERROR\n{error}")
+                            }
+                        };
+                        s.git_output.replace(&text);
+                        s.git_output.top = 0;
+                        s.git_output.follow = false;
+                    }
+                    let prepared = result.is_ok()
+                        && git.as_ref().is_some_and(|(action, _)| action == "prepare");
                     s.finish(id, revision, preview);
+                    if prepared && let Some((_, group)) = git {
+                        git_ui::edit(&mut s, &app, &done_tx, group);
+                    }
                     if revision == s.revision {
                         s.revision += 1;
                     }
@@ -153,7 +189,7 @@ pub fn run(mut app: Application) -> Result<()> {
                         Ok(next) => {
                             app = next;
                             s.preview = None;
-                            s.output.append("Variant selected for review; Ctrl+G previews before palette → apply.\n");
+                            s.output.append("Variant selected for review; choose preview from the palette before palette → apply.\n");
                         }
                         Err(e) => s.output.append(&format!("{e}\n")),
                     }
@@ -312,8 +348,13 @@ pub fn run(mut app: Application) -> Result<()> {
             if !event::poll(Duration::from_millis(30))? {
                 continue;
             }
-            let Event::Key(key) = event::read()? else {
-                continue;
+            let key = match event::read()? {
+                Event::Key(key) => key,
+                Event::Mouse(mouse) => {
+                    input::mouse(mouse, &mut s);
+                    continue;
+                }
+                _ => continue,
             };
             if key.kind != KeyEventKind::Press {
                 continue;
@@ -324,7 +365,16 @@ pub fn run(mut app: Application) -> Result<()> {
                     s.output.append("Saving drafts before detach…\n");
                     continue;
                 }
-                Some(Some(Confirmation::Shutdown)) => Some(Command::Down),
+                Some(Some(Confirmation::Up)) => Some(Command::Up),
+                Some(Some(Confirmation::Down)) => {
+                    deferred = None;
+                    Some(Command::Down)
+                }
+                Some(Some(Confirmation::Shutdown)) => {
+                    exit_after_down = true;
+                    deferred = None;
+                    Some(Command::Down)
+                }
                 Some(None) => continue,
                 None => input::handle(key, &mut s, &app, &done_tx, &drafts),
             };
@@ -350,6 +400,15 @@ pub fn run(mut app: Application) -> Result<()> {
                 Command::Logs { repo } => Some(repo.clone()),
                 _ => None,
             };
+            if let Command::Git { action, group, .. } = &command {
+                s.git_selected = Some(group.clone());
+                s.git_output.replace(&format!(
+                    "RUNNING · {action}\nWaiting for application result…"
+                ));
+                s.git_output.top = 0;
+                s.git_output.follow = false;
+                s.modal = Modal::GitResult;
+            }
             let id = s.begin(&command);
             let revision = s.revision;
             let next = app.clone();
@@ -359,6 +418,10 @@ pub fn run(mut app: Application) -> Result<()> {
             s.output
                 .append(&format!("[request {id}] {} started\n", command.name()));
             thread::spawn(move || {
+                let git = match &command {
+                    Command::Git { action, group, .. } => Some((action.clone(), group.clone())),
+                    _ => None,
+                };
                 let result = next
                     .execute(command, |event| {
                         let text = match event {
@@ -376,6 +439,17 @@ pub fn run(mut app: Application) -> Result<()> {
                             dropped.fetch_add(1, Ordering::Relaxed);
                         }
                     })
+                    .map(|mut response| {
+                        if let Some((action, id)) = &git {
+                            response.text = match next.git_group(id) {
+                                Ok(group) => git_ui::summary(&group),
+                                Err(_) => format!(
+                                    "{action} accepted. Choose Review change to refresh progress."
+                                ),
+                            };
+                        }
+                        response
+                    })
                     .map_err(|e| e.to_string());
                 let context = result
                     .as_ref()
@@ -383,6 +457,7 @@ pub fn run(mut app: Application) -> Result<()> {
                     .and_then(|r| r.environment.as_ref())
                     .and_then(|key| next.reconnect_environment(key).ok());
                 let _ = tx.send(Finished::Command {
+                    git,
                     context,
                     log_repo,
                     id,

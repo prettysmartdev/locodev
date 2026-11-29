@@ -23,11 +23,12 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     .spacing(if area.height >= 18 { 1 } else { 0 })
     .split(area);
     chrome::tabs(frame, s, areas[0]);
+    s.pane_areas = [Rect::default(); 3];
     if area.height >= 26 && area.width >= 80 {
         let panels = Layout::vertical([
             Constraint::Length(6),
-            Constraint::Min(4),
-            Constraint::Length(6),
+            Constraint::Percentage(if s.output_large { 25 } else { 75 }),
+            Constraint::Percentage(if s.output_large { 75 } else { 25 }),
         ])
         .spacing(1)
         .split(areas[1]);
@@ -39,14 +40,16 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     }
     frame.render_widget(
         Paragraph::new(
-            "Ctrl+P palette · Ctrl+A/D tabs · F6 pane · Ctrl+C shutdown · Ctrl+Q detach",
+            "Ctrl+P palette · Ctrl+A/D tabs · Ctrl+S resize · Ctrl+G git · Ctrl+U start · Ctrl+O URLs · Ctrl+C shutdown · Ctrl+Q detach",
         )
         .style(chrome::tint(chrome::MUTED)),
         areas[2],
     );
     chrome::footer(frame, s, areas[3]);
-    match &s.modal {
+    let busy = s.busy();
+    match &mut s.modal {
         Modal::None => {}
+        Modal::GitMenu(_) | Modal::Urls(_) | Modal::GitResult => super::dialogs::draw(frame, s),
         Modal::Palette { index, query } => {
             let rect = chrome::centered(area, 64, 18);
             frame.render_widget(Clear, rect);
@@ -67,7 +70,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             let items: Vec<_> = names
                 .iter()
                 .map(|name| {
-                    let why = if s.busy() && !matches!(*name, "down" | "cancel") {
+                    let why = if busy && !matches!(*name, "down" | "cancel") {
                         " · busy"
                     } else if *name == "apply" && s.preview.is_none() {
                         " · preview first"
@@ -94,26 +97,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 parts[2],
             );
         }
-        Modal::GitEditor {
-            group,
-            text,
-            cursor,
-        } => {
-            frame.render_widget(Clear, area);
-            let line = text[..*cursor].bytes().filter(|b| *b == b'\n').count();
-            let top = line.saturating_sub(area.height.saturating_sub(5) as usize);
-            let mut visible = text.clone();
-            visible.insert(*cursor, '▏');
-            frame.render_widget(
-                Paragraph::new(crate::safe_text(&visible))
-                    .scroll((top as u16, 0))
-                    .block(Block::bordered().title(format!(
-                        "Git {group}: Ctrl+S review · Esc close · draft {}",
-                        s.draft_status
-                    ))),
-                area,
-            );
-        }
+        Modal::Git(screen) => super::git_ui::draw(frame, screen, &s.draft_status),
         Modal::Input {
             action,
             fields,
@@ -122,11 +106,6 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             let area = chrome::centered(area, 72, 8);
             frame.render_widget(Clear, area);
             let field = match action.as_str() {
-                "git" if fields.is_empty() => {
-                    "action: inspect/prepare/show/edit/save/commit/push/pr/links"
-                }
-                "git" if fields.len() == 1 => "group ID (repo for inspect)",
-                "git" => "input: branch for prepare, revision for effects, empty for show",
                 "open" if fields.is_empty() => "repository",
                 "open" => "URL name",
                 "logs" => "repository (empty = supervisor)",
@@ -152,9 +131,13 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     }
     if let Some(confirmation) = s.confirmation {
         let (title, message) = match confirmation {
-            Confirmation::Shutdown => (
+            Confirmation::Up => (
+                "Confirm start",
+                "Start services for the current profile variant?\n\nEnter to start · Esc to cancel",
+            ),
+            Confirmation::Shutdown | Confirmation::Down => (
                 "Confirm shutdown",
-                "Stop services and cancel lifecycle work?\n\nCtrl+C again to confirm · Esc to cancel",
+                "Stop services and cancel work?\n\nEnter: stop and stay\nCtrl+C: stop and exit · Esc: cancel",
             ),
             Confirmation::Detach => (
                 "Confirm detach",
@@ -173,6 +156,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     }
 }
 fn pane_view(frame: &mut Frame, s: &mut State, pane: usize, rect: Rect) {
+    s.pane_areas[pane] = rect;
     let label = match pane {
         0 => format!("Repository {}", s.selected),
         1 => format!(
@@ -198,6 +182,20 @@ fn pane_view(frame: &mut Frame, s: &mut State, pane: usize, rect: Rect) {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+    #[test]
+    fn expanded_output_gets_more_space_and_dialogs_fit() {
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut state = State::default();
+        terminal.draw(|f| draw(f, &mut state)).unwrap();
+        assert!(state.pane_areas[1].height > state.pane_areas[2].height);
+        state.output_large = true;
+        terminal.draw(|f| draw(f, &mut state)).unwrap();
+        assert!(state.pane_areas[2].height > state.pane_areas[1].height);
+        for modal in [Modal::GitMenu(7), Modal::Urls(0), Modal::GitResult] {
+            state.modal = modal;
+            terminal.draw(|f| draw(f, &mut state)).unwrap();
+        }
+    }
     #[test]
     fn resize_small_and_palette_keep_controls_and_views_accessible() {
         for (w, h) in [(160, 40), (40, 12), (20, 6), (1, 1)] {
