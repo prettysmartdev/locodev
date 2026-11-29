@@ -1,52 +1,35 @@
 use super::{
-    palette_names,
+    chrome, palette,
     state::{Modal, State},
 };
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
-    style::{Color, Style},
-    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Tabs},
+    widgets::{Block, Clear, List, ListItem, ListState, Paragraph},
 };
 
 pub fn draw(frame: &mut Frame, s: &mut State) {
     let area = frame.area();
     let areas = Layout::vertical([
-        Constraint::Length(if area.height < 16 { 2 } else { 4 }),
+        Constraint::Length(3),
         Constraint::Min(1),
-        Constraint::Length(2),
+        Constraint::Length(1),
+        Constraint::Length(if area.width < 90 && area.height >= 18 {
+            6
+        } else {
+            3
+        }),
     ])
+    .spacing(if area.height >= 18 { 1 } else { 0 })
     .split(area);
-    let summary = s
-        .view
-        .as_ref()
-        .map_or("Loading environment …".into(), |v| v.summary());
-    let header = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(areas[0]);
-    frame.render_widget(Paragraph::new(crate::safe_text(&summary)), header[0]);
-    if let Some(view) = &s.view {
-        let index = view
-            .repos
-            .iter()
-            .position(|r| r.name == s.selected)
-            .unwrap_or(0);
-        frame.render_widget(
-            Tabs::new(
-                view.repos
-                    .iter()
-                    .map(|r| crate::safe_text(&r.name))
-                    .collect::<Vec<_>>(),
-            )
-            .select(index)
-            .highlight_style(Style::default().add_modifier(ratatui::style::Modifier::REVERSED)),
-            header[1],
-        );
-    }
-    if area.height >= 22 && area.width >= 80 {
+    chrome::tabs(frame, s, areas[0]);
+    if area.height >= 26 && area.width >= 80 {
         let panels = Layout::vertical([
-            Constraint::Length(7),
-            Constraint::Min(3),
+            Constraint::Length(6),
+            Constraint::Min(4),
             Constraint::Length(6),
         ])
+        .spacing(1)
         .split(areas[1]);
         for (pane, rect) in panels.iter().enumerate() {
             pane_view(frame, s, pane, *rect);
@@ -54,39 +37,59 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     } else {
         pane_view(frame, s, s.pane, areas[1]);
     }
-    frame.render_widget(Paragraph::new("Ctrl+H palette · Ctrl+Q detach · Ctrl+D cancel/down\nTab repo · F6 pane · PgUp/Dn scroll · / search · n next · f follow"),areas[2]);
+    frame.render_widget(
+        Paragraph::new("Ctrl+P palette · Ctrl+A/D tabs · F6 pane · Ctrl+X down · Ctrl+Q detach")
+            .style(chrome::tint(chrome::MUTED)),
+        areas[2],
+    );
+    chrome::footer(frame, s, areas[3]);
     match &s.modal {
         Modal::None => {}
-        Modal::Palette(index) => {
-            let rect = area;
+        Modal::Palette { index, query } => {
+            let rect = chrome::centered(area, 64, 18);
             frame.render_widget(Clear, rect);
-            let names = palette_names();
+            let block = chrome::block("Commands · Esc close".into(), true);
+            let inner = block.inner(rect);
+            frame.render_widget(block, rect);
+            let parts = Layout::vertical([
+                Constraint::Length(2),
+                Constraint::Min(1),
+                Constraint::Length(1),
+            ])
+            .split(inner);
+            frame.render_widget(
+                Paragraph::new(format!("› {query}▏")).style(chrome::tint(chrome::ACCENT)),
+                parts[0],
+            );
+            let names = palette::matches(query);
             let items: Vec<_> = names
                 .iter()
                 .map(|name| {
-                    let why = if s.busy() && *name != "down" {
-                        " · busy: down remains available"
+                    let why = if s.busy() && !matches!(*name, "down" | "cancel") {
+                        " · busy"
                     } else if *name == "apply" && s.preview.is_none() {
                         " · preview first"
                     } else {
                         ""
                     };
-                    ListItem::new(format!("{name}{why}"))
+                    ListItem::new(format!(" {name}{why}"))
                 })
                 .collect();
+            if items.is_empty() {
+                frame.render_widget(Paragraph::new("No matching commands"), parts[1]);
+            }
             let mut state = ListState::default().with_selected(Some(*index));
             frame.render_stateful_widget(
-                List::new(items)
-                    .highlight_style(if std::env::var_os("NO_COLOR").is_none() {
-                        Style::default().fg(Color::Cyan)
-                    } else {
-                        Style::default().add_modifier(ratatui::style::Modifier::REVERSED)
-                    })
-                    .block(
-                        Block::bordered().title("Commands · ↑/↓ Enter · Esc close · Ctrl+Q detach"),
-                    ),
-                rect,
+                List::new(items).highlight_symbol("› ").highlight_style(
+                    chrome::tint(chrome::ACCENT).add_modifier(ratatui::style::Modifier::REVERSED),
+                ),
+                parts[1],
                 &mut state,
+            );
+            frame.render_widget(
+                Paragraph::new("Type to search · ↑/↓ select · Enter run")
+                    .style(chrome::tint(chrome::MUTED)),
+                parts[2],
             );
         }
         Modal::GitEditor {
@@ -114,6 +117,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             fields,
             text,
         } => {
+            let area = chrome::centered(area, 72, 8);
             frame.render_widget(Clear, area);
             let field = match action.as_str() {
                 "git" if fields.is_empty() => {
@@ -159,19 +163,13 @@ fn pane_view(frame: &mut Frame, s: &mut State, pane: usize, rect: Rect) {
         1 => &mut s.logs,
         _ => &mut s.output,
     };
-    let text = b.visible(rect.height.saturating_sub(2) as usize);
-    let title = format!(
-        "{}{} · {}",
-        if s.pane == pane { "> " } else { "" },
-        label,
-        b.hint()
-    );
-    frame.render_widget(
-        Paragraph::new(text)
-            .scroll((0, b.horizontal))
-            .block(Block::default().borders(Borders::ALL).title(title)),
-        rect,
-    );
+    let title = format!("{label} · {}", b.hint());
+    let block = chrome::block(title, s.pane == pane);
+    let inner = block.inner(rect);
+    b.resize(inner.height, inner.width);
+    let text = b.visible(inner.height as usize);
+    frame.render_widget(block, rect);
+    frame.render_widget(Paragraph::new(text).scroll((0, b.horizontal)), inner);
 }
 #[cfg(test)]
 mod tests {
@@ -184,9 +182,12 @@ mod tests {
             let mut state = State::default();
             state.logs.append("log entry\n");
             terminal.draw(|f| draw(f, &mut state)).unwrap();
-            state.modal = Modal::Palette(palette_names().len() - 1);
+            state.modal = Modal::Palette {
+                index: 0,
+                query: "variant".into(),
+            };
             terminal.draw(|f| draw(f, &mut state)).unwrap();
-            if w >= 20 {
+            if w >= 40 {
                 let text = terminal
                     .backend()
                     .buffer()

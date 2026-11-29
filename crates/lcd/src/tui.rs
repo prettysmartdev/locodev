@@ -1,6 +1,8 @@
 mod buffer;
+mod chrome;
 mod drafts;
 mod input;
+mod palette;
 #[cfg(test)]
 pub(crate) use input::shortcut;
 mod render;
@@ -78,7 +80,7 @@ pub fn run(mut app: Application) -> Result<()> {
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut s = State::default();
-    s.output.append("Ctrl+H opens every command. Ctrl+G preview · Ctrl+A apply · Ctrl+D cancels lifecycle work. Ctrl+Q/Ctrl+C detach.\n");
+    s.output.append("Ctrl+P opens every command. Ctrl+G preview · palette → apply · Ctrl+X cancels lifecycle work. Ctrl+Q/Ctrl+C detach.\n");
     let (done_tx, done_rx) = mpsc::channel();
     let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
     let dropped = Arc::new(AtomicUsize::new(0));
@@ -151,7 +153,7 @@ pub fn run(mut app: Application) -> Result<()> {
                         Ok(next) => {
                             app = next;
                             s.preview = None;
-                            s.output.append("Variant selected for review; Ctrl+G previews before Ctrl+A applies.\n");
+                            s.output.append("Variant selected for review; Ctrl+G previews before palette → apply.\n");
                         }
                         Err(e) => s.output.append(&format!("{e}\n")),
                     }
@@ -235,7 +237,7 @@ pub fn run(mut app: Application) -> Result<()> {
                     };
                     let path = repo.as_ref().map_or_else(|| e.log(), |r| e.repo_log(r));
                     let stream = format!("{}:{}:{repo:?}", view.environment, view.generation);
-                    let page = Application::log_page(
+                    let page = Application::terminal_log_page(
                         &path,
                         if stream == old_stream {
                             log_cursor
@@ -335,7 +337,7 @@ pub fn run(mut app: Application) -> Result<()> {
         if let Some(command) = action {
             if s.busy() && !matches!(command, Command::Down | Command::Cancel { .. }) {
                 s.output
-                    .append("Busy; Ctrl+D cancels/down, Ctrl+Q detaches.\n");
+                    .append("Busy; Ctrl+X cancels/down, Ctrl+Q detaches.\n");
                 continue;
             }
             if matches!(command, Command::Down) && s.active.values().any(|name| name == "down") {

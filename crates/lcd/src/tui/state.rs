@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 pub enum Modal {
     #[default]
     None,
-    Palette(usize),
+    Palette {
+        index: usize,
+        query: String,
+    },
     GitEditor {
         group: String,
         text: String,

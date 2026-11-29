@@ -2,11 +2,13 @@
 
 ## Navigate repositories and logs
 
-Repository tabs include services, artifact providers and presence-only checkouts. Tab/Shift+Tab selects a repo; F6 switches between details, logs and operation output. On small terminals only the focused pane is shown, with the environment and controls retained. Up/down and PgUp/PgDn scroll; left/right scroll long lines horizontally; Home/End jump to the beginning/following tail. `/` searches retained content, `n` finds the next match and `f` pauses/resumes follow. Each pane is bounded to 32 KiB and reports discarded history; search covers that retained view, not all historical files.
+Repository tabs include services, artifact providers and presence-only checkouts. Ctrl+A/Ctrl+D selects the previous/next repo (Tab/Shift+Tab also work); F6 switches between details, logs and operation output. On small terminals only the focused pane is shown, with the environment and controls retained. Up/down and PgUp/PgDn scroll; long terminal lines wrap at the pane width; Home/End jump to the beginning/following tail. `/` searches retained content, `n` finds the next match and `f` pauses/resumes follow. Each pane uses a vt100 terminal grid with 512 scrollback rows (up to 500 columns) and reports discarded history; search covers that retained view, not all historical files.
 
 ## Run commands
 
-Ctrl+H (or F1) opens the selectable command palette with argument prompts and busy/preview requirements. It includes every shared command and a `variant` selector. Ctrl+G previews the selected variant; review the plan in operation output, then Ctrl+A applies its typed review token. Ctrl+B prompts for a repository and named URL before explicitly opening it. Ctrl+U starts, Ctrl+D cancels lifecycle work and stops services (even while busy), Ctrl+P pulls, Ctrl+T tests, Ctrl+O checks prerequisites, Ctrl+S probes, Ctrl+V validates and Ctrl+L shows the plan. Ctrl+Q/Ctrl+C detach, including from an input prompt.
+Ctrl+P (or F1) opens a centered command palette; type to fuzzy-search, use arrows to select and Enter to run commands with argument prompts and busy/preview requirements. It includes every shared command and a `variant` selector. Ctrl+G previews the selected variant; review the plan in operation output, then choose `apply` in the palette to apply its typed review token. Ctrl+B prompts for a repository and named URL before explicitly opening it. Ctrl+U starts, Ctrl+X cancels lifecycle work and stops services (even while busy), choose `pull` in the palette to pull, Ctrl+T tests, Ctrl+O checks prerequisites, Ctrl+S probes, Ctrl+V validates and Ctrl+L shows the plan. Ctrl+Q/Ctrl+C detach, including from an input prompt.
+
+Repository tabs show live phases with green/yellow/red lights, including build progress and presence-only status. Rounded status pills at the bottom show environment/generation, variant/drift, runtime operation and notices. Narrow screens keep the selected repo visible and show one focused pane.
 
 ## Read progress
 

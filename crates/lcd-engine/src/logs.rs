@@ -1,4 +1,4 @@
-//! Bounded sanitized streams. Readers never hold a writer lock or own a process.
+//! Bounded UTF-8 streams. Readers never hold a writer lock or own a process.
 use anyhow::{Result, ensure};
 use std::{
     fs::{self, OpenOptions},
@@ -37,6 +37,12 @@ fn segments(path: &Path) -> Result<Vec<u64>> {
     Ok(ids)
 }
 pub fn read(path: &Path, cursor: Option<u64>) -> Result<Page> {
+    let mut page = read_terminal(path, cursor)?;
+    page.text = safe(&page.text);
+    Ok(page)
+}
+/// Terminal data must only be consumed by an emulator, never printed to the host.
+pub fn read_terminal(path: &Path, cursor: Option<u64>) -> Result<Page> {
     for _ in 0..3 {
         match read_once(path, cursor) {
             Err(e)
@@ -86,9 +92,8 @@ fn read_once(path: &Path, cursor: Option<u64>) -> Result<Page> {
         bytes.truncate(e.valid_up_to());
         pos -= trailing as u64;
     }
-    // Stored output is already sanitized; sanitize again for manually modified files.
     Ok(Page {
-        text: safe(&String::from_utf8_lossy(&bytes)),
+        text: String::from_utf8_lossy(&bytes).into_owned(),
         cursor: pos,
         gap: requested < first || requested > end,
     })
@@ -98,8 +103,7 @@ pub fn safe(text: &str) -> String {
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect()
 }
-/// Incremental UTF-8 decoder; ESC and all C0/C1 controls except LF/TAB are removed.
-/// Escape payloads become inert printable text; no terminal command introducer survives.
+/// Incremental UTF-8 decoder preserving terminal sequences for emulator replay.
 #[derive(Default)]
 pub struct Decoder {
     pending: Vec<u8>,
@@ -111,13 +115,13 @@ impl Decoder {
         loop {
             match std::str::from_utf8(&self.pending) {
                 Ok(text) => {
-                    result.push_str(&safe(text));
+                    result.push_str(text);
                     self.pending.clear();
                     break;
                 }
                 Err(e) => {
                     let valid = e.valid_up_to();
-                    result.push_str(&safe(std::str::from_utf8(&self.pending[..valid]).unwrap()));
+                    result.push_str(std::str::from_utf8(&self.pending[..valid]).unwrap());
                     self.pending.drain(..valid);
                     if let Some(n) = e.error_len() {
                         self.pending.drain(..n);
@@ -284,8 +288,32 @@ mod tests {
     fn split_unicode_and_controls() {
         let mut d = Decoder::default();
         assert_eq!(d.feed(&[0xe2, 0x82], false), "");
-        assert_eq!(d.feed(&[0xac, 27, b'[', b'2', b'J', 0xff], false), "€[2J�");
-        assert_eq!(d.feed(b"\x1b]52;c;secret\x07\n", true), "]52;c;secret\n");
+        assert_eq!(
+            d.feed(&[0xac, 27, b'[', b'2', b'J', 0xff], false),
+            "€\x1b[2J�"
+        );
+        assert_eq!(
+            d.feed(b"\x1b]52;c;secret\x07\n", true),
+            "\x1b]52;c;secret\x07\n"
+        );
+    }
+    #[test]
+    fn replay_preserves_terminal_sequences_but_plain_read_is_safe() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut writer = Writer::new(temp.path()).unwrap();
+        let mut decoder = Decoder::default();
+        for part in [
+            b"\x1b[38;2;1;".as_slice(),
+            b"2;3mready\r\x1b[2Kdone\x1b]52;c;secret\x07",
+        ] {
+            writer.append(decoder.feed(part, false).as_bytes()).unwrap();
+        }
+        let raw = read_terminal(temp.path(), Some(0)).unwrap();
+        assert!(raw.text.starts_with("\x1b[38;2;1;2;3m"));
+        let plain = read(temp.path(), Some(0)).unwrap();
+        assert!(!plain.text.contains('\x1b'));
+        assert!(!plain.text.contains('\x07'));
+        assert_eq!(plain.cursor, raw.cursor);
     }
     #[test]
     fn disk_failure_is_not_success() {

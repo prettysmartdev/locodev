@@ -10,7 +10,7 @@ pub(super) fn handle(
 ) -> Option<Command> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let mut action = None;
-    if ctrl && key.code == KeyCode::Char('d') {
+    if ctrl && key.code == KeyCode::Char('x') {
         action = Some(Command::Down);
         s.modal = Modal::None;
     } else if !matches!(s.modal, Modal::None) {
@@ -73,31 +73,38 @@ pub(super) fn handle(
                     cursor,
                 };
             }
-            Modal::Palette(mut index) => {
-                let names = palette_names();
+            Modal::Palette {
+                mut index,
+                mut query,
+            } => {
+                let names = super::palette::matches(&query);
                 match key.code {
-                    KeyCode::Esc => {}
-                    KeyCode::Home => s.modal = Modal::Palette(0),
-                    KeyCode::End => s.modal = Modal::Palette(names.len() - 1),
-                    KeyCode::Up => {
-                        index = index.saturating_sub(1);
-                        s.modal = Modal::Palette(index);
+                    KeyCode::Esc => return None,
+                    KeyCode::Home => index = 0,
+                    KeyCode::End => index = names.len().saturating_sub(1),
+                    KeyCode::Up => index = index.saturating_sub(1),
+                    KeyCode::Down => index = (index + 1).min(names.len().saturating_sub(1)),
+                    KeyCode::Backspace => {
+                        query.pop();
+                        index = 0;
                     }
-                    KeyCode::Down => {
-                        index = (index + 1).min(names.len() - 1);
-                        s.modal = Modal::Palette(index);
+                    KeyCode::Char(c) if !ctrl && query.len() < 128 => {
+                        query.push(c);
+                        index = 0;
                     }
                     KeyCode::Enter => {
-                        let name = names[index];
-                        if s.busy() && name != "down" && name != "cancel" {
-                            s.output
-                                .append("Busy; Ctrl+D remains available to cancel/down.\n");
-                        } else {
-                            action = choose(name, s);
+                        if let Some(name) = names.get(index) {
+                            if s.busy() && *name != "down" && *name != "cancel" {
+                                s.output
+                                    .append("Busy; Ctrl+X remains available to cancel/down.\n");
+                            } else {
+                                return choose(name, s);
+                            }
                         }
                     }
-                    _ => s.modal = Modal::Palette(index),
+                    _ => {}
                 }
+                s.modal = Modal::Palette { index, query };
             }
             Modal::Input {
                 action: name,
@@ -179,16 +186,27 @@ pub(super) fn handle(
         }
     } else if ctrl {
         match key.code {
-            KeyCode::Char('h') => s.modal = Modal::Palette(0),
+            KeyCode::Char('p') => {
+                s.modal = Modal::Palette {
+                    index: 0,
+                    query: String::new(),
+                }
+            }
+            KeyCode::Char('a') => s.select_repo(-1),
+            KeyCode::Char('d') => s.select_repo(1),
             KeyCode::Char('g') => action = Some(Command::Preview),
-            KeyCode::Char('a') => action = choose("apply", s),
             KeyCode::Char('b') => action = choose("open", s),
             KeyCode::Char(c) => action = shortcut(c),
             _ => {}
         }
     } else {
         match key.code {
-            KeyCode::Backspace | KeyCode::F(1) => s.modal = Modal::Palette(0),
+            KeyCode::F(1) => {
+                s.modal = Modal::Palette {
+                    index: 0,
+                    query: String::new(),
+                }
+            }
             KeyCode::Tab => s.select_repo(1),
             KeyCode::BackTab => s.select_repo(-1),
             KeyCode::F(6) => s.pane = (s.pane + 1) % 3,
@@ -260,8 +278,7 @@ pub(crate) fn shortcut(key: char) -> Option<Command> {
     match key {
         'v' => Some(Command::Validate),
         'u' => Some(Command::Up),
-        'd' => Some(Command::Down),
-        'p' => Some(Command::Pull),
+        'x' => Some(Command::Down),
         't' => Some(Command::Test),
         'o' => Some(Command::Doctor),
         's' => Some(Command::Probe),

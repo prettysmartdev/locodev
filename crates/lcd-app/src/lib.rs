@@ -133,6 +133,10 @@ impl Application {
     pub fn context(&self) -> &EnvironmentContext {
         &self.context
     }
+    /// Raw terminal replay for emulator consumers; never write directly to stdout.
+    pub fn terminal_log_page(path: &Path, cursor: Option<u64>) -> Result<lcd_engine::logs::Page> {
+        lcd_engine::logs::read_terminal(path, cursor)
+    }
     pub fn log_page(path: &Path, cursor: Option<u64>) -> Result<lcd_engine::logs::Page> {
         lcd_engine::logs::read(path, cursor)
     }
