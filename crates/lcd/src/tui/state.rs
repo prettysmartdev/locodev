@@ -22,6 +22,7 @@ pub enum Modal {
     },
 }
 pub struct State {
+    pub shutdown_confirmation: bool,
     pub draft_status: String,
     pub view: Option<View>,
     pub selected: String,
@@ -42,6 +43,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            shutdown_confirmation: false,
             draft_status: "saved".into(),
             view: None,
             selected: String::new(),

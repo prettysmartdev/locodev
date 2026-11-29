@@ -80,7 +80,7 @@ pub fn run(mut app: Application) -> Result<()> {
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut s = State::default();
-    s.output.append("Ctrl+P opens every command. Ctrl+G preview · palette → apply · Ctrl+X cancels lifecycle work. Ctrl+Q/Ctrl+C detach.\n");
+    s.output.append("Ctrl+P opens every command. Ctrl+G preview · palette → apply · Ctrl+C confirms shutdown in two presses. Ctrl+Q detaches.\n");
     let (done_tx, done_rx) = mpsc::channel();
     let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
     let dropped = Arc::new(AtomicUsize::new(0));
@@ -319,7 +319,7 @@ pub fn run(mut app: Application) -> Result<()> {
                 continue;
             }
             let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-            if ctrl && matches!(key.code, KeyCode::Char('q' | 'c')) {
+            if ctrl && matches!(key.code, KeyCode::Char('q')) {
                 detaching = true;
                 s.output.append("Saving drafts before detach…\n");
                 continue;
@@ -337,7 +337,7 @@ pub fn run(mut app: Application) -> Result<()> {
         if let Some(command) = action {
             if s.busy() && !matches!(command, Command::Down | Command::Cancel { .. }) {
                 s.output
-                    .append("Busy; Ctrl+X cancels/down, Ctrl+Q detaches.\n");
+                    .append("Busy; Ctrl+C opens shutdown confirmation, Ctrl+Q detaches.\n");
                 continue;
             }
             if matches!(command, Command::Down) && s.active.values().any(|name| name == "down") {

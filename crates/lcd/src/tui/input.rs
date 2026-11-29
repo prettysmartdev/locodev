@@ -8,12 +8,12 @@ pub(super) fn handle(
     done_tx: &mpsc::Sender<Finished>,
     drafts: &drafts::Drafts,
 ) -> Option<Command> {
+    if let Some(action) = shutdown_key(key, s) {
+        return action;
+    }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let mut action = None;
-    if ctrl && key.code == KeyCode::Char('x') {
-        action = Some(Command::Down);
-        s.modal = Modal::None;
-    } else if !matches!(s.modal, Modal::None) {
+    if !matches!(s.modal, Modal::None) {
         let modal = std::mem::take(&mut s.modal);
         match modal {
             Modal::GitEditor {
@@ -96,7 +96,7 @@ pub(super) fn handle(
                         if let Some(name) = names.get(index) {
                             if s.busy() && *name != "down" && *name != "cancel" {
                                 s.output
-                                    .append("Busy; Ctrl+X remains available to cancel/down.\n");
+                                    .append("Busy; Ctrl+C opens shutdown confirmation.\n");
                             } else {
                                 return choose(name, s);
                             }
@@ -248,6 +248,10 @@ pub(super) fn handle(
 }
 fn choose(name: &str, s: &mut State) -> Option<Command> {
     match name {
+        "down" => {
+            s.shutdown_confirmation = true;
+            None
+        }
         "git" | "variant" | "open" | "logs" | "cancel" => {
             s.modal = Modal::Input {
                 action: name.into(),
@@ -278,11 +282,64 @@ pub(crate) fn shortcut(key: char) -> Option<Command> {
     match key {
         'v' => Some(Command::Validate),
         'u' => Some(Command::Up),
-        'x' => Some(Command::Down),
         't' => Some(Command::Test),
         'o' => Some(Command::Doctor),
         's' => Some(Command::Probe),
         'l' => Some(Command::Plan),
         _ => None,
+    }
+}
+
+// The confirmation overlays existing prompts/editors without discarding their input.
+fn shutdown_key(key: KeyEvent, s: &mut State) -> Option<Option<Command>> {
+    let confirm = key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
+    if s.shutdown_confirmation {
+        if confirm || key.code == KeyCode::Esc {
+            s.shutdown_confirmation = false;
+        }
+        return Some(confirm.then_some(Command::Down));
+    }
+    if confirm {
+        s.shutdown_confirmation = true;
+        return Some(None);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shutdown_requires_second_ctrl_c_and_escape_preserves_input() {
+        let mut s = State {
+            modal: Modal::Input {
+                action: "variant".into(),
+                fields: vec![],
+                text: "dev".into(),
+            },
+            ..State::default()
+        };
+        s.active.insert(1, "up".into());
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(shutdown_key(ctrl_c, &mut s), Some(None));
+        assert!(s.shutdown_confirmation);
+        assert_eq!(
+            shutdown_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &mut s),
+            Some(None)
+        );
+        assert!(s.shutdown_confirmation);
+        assert_eq!(
+            shutdown_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut s),
+            Some(None)
+        );
+        assert!(!s.shutdown_confirmation);
+        assert!(matches!(&s.modal, Modal::Input { text, .. } if text == "dev"));
+        assert_eq!(shutdown_key(ctrl_c, &mut s), Some(None));
+        assert_eq!(shutdown_key(ctrl_c, &mut s), Some(Some(Command::Down)));
+        assert!(!s.shutdown_confirmation);
+        assert!(s.busy());
+        assert!(shortcut('x').is_none());
+        assert!(choose("down", &mut s).is_none());
+        assert!(s.shutdown_confirmation);
     }
 }

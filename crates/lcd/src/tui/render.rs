@@ -38,8 +38,10 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
         pane_view(frame, s, s.pane, areas[1]);
     }
     frame.render_widget(
-        Paragraph::new("Ctrl+P palette · Ctrl+A/D tabs · F6 pane · Ctrl+X down · Ctrl+Q detach")
-            .style(chrome::tint(chrome::MUTED)),
+        Paragraph::new(
+            "Ctrl+P palette · Ctrl+A/D tabs · F6 pane · Ctrl+C shutdown · Ctrl+Q detach",
+        )
+        .style(chrome::tint(chrome::MUTED)),
         areas[2],
     );
     chrome::footer(frame, s, areas[3]);
@@ -147,6 +149,17 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 area,
             );
         }
+    }
+    if s.shutdown_confirmation {
+        let rect = chrome::centered(area, 60, 7);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Paragraph::new("Stop services and cancel lifecycle work?\n\nCtrl+C again to confirm · Esc to cancel")
+                .wrap(ratatui::widgets::Wrap { trim: false })
+                .block(chrome::block("Confirm shutdown".into(), true))
+                .style(chrome::tint(chrome::YELLOW)),
+            rect,
+        );
     }
 }
 fn pane_view(frame: &mut Frame, s: &mut State, pane: usize, rect: Rect) {

@@ -85,7 +85,15 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         until(lambda: (root / 'api/test.pid').exists(), terminal)
         terminal.send(b'\x1b[17~\x1b[17~')  # details -> logs -> output
         terminal.expect(b'test')
-        terminal.send(b'\x18')  # down remains accessible while test observer is busy
+        terminal.send(b'\x03')  # confirmation remains accessible while busy
+        terminal.expect(b'Confirm shutdown')
+        assert list((home / 'data').glob('*.owner')), 'first Ctrl+C stopped services'
+        terminal.send(b'\x1b')
+        terminal.expect(b'Operation output')
+        assert list((home / 'data').glob('*.owner')), 'Esc stopped services'
+        terminal.send(b'\x03')
+        terminal.expect(b'Confirm shutdown')
+        terminal.send(b'\x03')
         until(lambda: not list((home / 'data').glob('*.owner')), terminal)
         (root / 'api/release').write_text('release')
         terminal.close()
