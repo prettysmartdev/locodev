@@ -37,7 +37,7 @@ lcd down                       # stop services when you're done
 
 See the [setup guide](docs/01-getting-started.md) for workspace paths and your first session, or use the [profile-authoring skill](skills/locodev/SKILL.md) to configure your repositories with an agent.
 
-The [terminal interface](docs/04-terminal-interface.md) has live repository status tabs, bottom status pills and full-color terminal logs. Use Ctrl+A/Ctrl+D to switch repositories and Ctrl+P to fuzzy-search commands. Ctrl+C opens shutdown confirmation (Ctrl+C again confirms, Esc cancels); Ctrl+Q opens detach confirmation (Ctrl+Q again confirms, Esc cancels; services keep running).
+The [terminal interface](docs/04-terminal-interface.md) has live repository status tabs, bottom status pills and full-color terminal logs. Use Ctrl+A/Ctrl+D to switch repositories and Ctrl+P to fuzzy-search commands. Ctrl+C opens shutdown choices (Enter stops services and stays; Ctrl+C again stops and exits; Esc cancels); Ctrl+Q opens detach confirmation (Ctrl+Q again confirms, Esc cancels; services keep running).
 
 ## Learn more
 
@@ -56,8 +56,12 @@ inspect, prepare, show, edit/review, commit, push, draft PRs, and links. Git res
 have a full-screen, color-coded, scrollable view (respects `NO_COLOR`). Commit,
 push, PR and link actions show the group for review before Enter executes the
 specified revision; Esc cancels. In the Git editor, Ctrl+S still saves for review.
-Ctrl+U (or **urls** in the palette) lists named URLs for the current profile
+Ctrl+O (or **urls** in the palette) lists named URLs for the current profile
 variant across repositories; use arrows and Enter to open one in the browser.
 Configured URLs are listed without claiming that their HTTP endpoints are healthy.
 Start services, probe state, and preview variant changes using **up**, **probe**,
 and **preview** in the palette; **apply** applies a reviewed variant preview.
+
+Ctrl+U opens a start dialog: Enter runs `up`, Esc cancels. A second Ctrl+C stops
+services and exits the TUI after shutdown and draft saving succeed. Shutdown
+errors leave the TUI open for inspection and retry. `doctor` remains in the palette.

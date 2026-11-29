@@ -279,7 +279,8 @@ pub(super) fn handle(
             KeyCode::Char('a') => s.select_repo(-1),
             KeyCode::Char('d') => s.select_repo(1),
             KeyCode::Char('g') => action = choose("git", s),
-            KeyCode::Char('u') => action = choose("urls", s),
+            KeyCode::Char('u') => s.confirmation = Some(Confirmation::Up),
+            KeyCode::Char('o') => action = choose("urls", s),
             KeyCode::Char('s') => {
                 s.output_large = !s.output_large;
                 s.pane = if s.output_large { 2 } else { 1 };
@@ -379,7 +380,6 @@ pub(crate) fn shortcut(key: char) -> Option<Command> {
     match key {
         'v' => Some(Command::Validate),
         't' => Some(Command::Test),
-        'o' => Some(Command::Doctor),
         'l' => Some(Command::Plan),
         _ => None,
     }
@@ -398,7 +398,13 @@ pub(super) fn confirmation_key(key: KeyEvent, s: &mut State) -> Option<Option<Co
         None
     };
     if let Some(pending) = s.confirmation {
-        if requested == Some(pending) {
+        if pending == Confirmation::Shutdown && key.code == KeyCode::Enter {
+            s.confirmation = None;
+            return Some(Some(Confirmation::Down));
+        }
+        if (pending == Confirmation::Up && key.code == KeyCode::Enter)
+            || (pending != Confirmation::Up && requested == Some(pending))
+        {
             s.confirmation = None;
             return Some(Some(pending));
         }
@@ -442,6 +448,45 @@ pub(super) fn mouse(event: crossterm::event::MouseEvent, s: &mut State) {
 mod tests {
     use super::*;
     #[test]
+    fn shutdown_enter_stops_without_exit_and_ctrl_c_requests_exit() {
+        let mut s = State::default();
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(confirmation_key(ctrl_c, &mut s), Some(None));
+        assert_eq!(
+            confirmation_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &mut s),
+            Some(Some(Confirmation::Down))
+        );
+        assert_eq!(s.confirmation, None);
+        assert_eq!(confirmation_key(ctrl_c, &mut s), Some(None));
+        assert_eq!(
+            confirmation_key(ctrl_c, &mut s),
+            Some(Some(Confirmation::Shutdown))
+        );
+    }
+    #[test]
+    fn start_requires_enter_and_escape_preserves_underlying_modal() {
+        let mut s = State {
+            confirmation: Some(Confirmation::Up),
+            modal: Modal::Urls(0),
+            ..State::default()
+        };
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert_eq!(
+            confirmation_key(key(KeyCode::Char('u')), &mut s),
+            Some(None)
+        );
+        assert_eq!(s.confirmation, Some(Confirmation::Up));
+        assert_eq!(confirmation_key(key(KeyCode::Esc), &mut s), Some(None));
+        assert_eq!(s.confirmation, None);
+        assert!(matches!(s.modal, Modal::Urls(0)));
+        s.confirmation = Some(Confirmation::Up);
+        assert_eq!(
+            confirmation_key(key(KeyCode::Enter), &mut s),
+            Some(Some(Confirmation::Up))
+        );
+        assert_eq!(s.confirmation, None);
+    }
+    #[test]
     fn confirmations_require_matching_second_key_and_escape_preserves_input() {
         for (key, action, other) in [
             ('c', Confirmation::Shutdown, 'q'),
@@ -460,7 +505,7 @@ mod tests {
             assert_eq!(confirmation_key(key, &mut s), Some(None));
             assert_eq!(s.confirmation, Some(action));
             for ignored in [
-                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
                 KeyEvent::new(KeyCode::Char(other), KeyModifiers::CONTROL),
             ] {
                 assert_eq!(confirmation_key(ignored, &mut s), Some(None));

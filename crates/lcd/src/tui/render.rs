@@ -40,7 +40,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     }
     frame.render_widget(
         Paragraph::new(
-            "Ctrl+P palette · Ctrl+A/D tabs · Ctrl+S resize · Ctrl+G git · Ctrl+U URLs · Ctrl+C shutdown · Ctrl+Q detach",
+            "Ctrl+P palette · Ctrl+A/D tabs · Ctrl+S resize · Ctrl+G git · Ctrl+U start · Ctrl+O URLs · Ctrl+C shutdown · Ctrl+Q detach",
         )
         .style(chrome::tint(chrome::MUTED)),
         areas[2],
@@ -161,9 +161,13 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     }
     if let Some(confirmation) = s.confirmation {
         let (title, message) = match confirmation {
-            Confirmation::Shutdown => (
+            Confirmation::Up => (
+                "Confirm start",
+                "Start services for the current profile variant?\n\nEnter to start · Esc to cancel",
+            ),
+            Confirmation::Shutdown | Confirmation::Down => (
                 "Confirm shutdown",
-                "Stop services and cancel lifecycle work?\n\nCtrl+C again to confirm · Esc to cancel",
+                "Stop services and cancel work?\n\nEnter: stop and stay\nCtrl+C: stop and exit · Esc: cancel",
             ),
             Confirmation::Detach => (
                 "Confirm detach",

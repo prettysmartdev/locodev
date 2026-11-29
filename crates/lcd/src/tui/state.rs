@@ -26,6 +26,8 @@ pub enum Modal {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Confirmation {
+    Up,
+    Down,
     Shutdown,
     Detach,
 }

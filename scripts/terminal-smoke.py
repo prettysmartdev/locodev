@@ -58,8 +58,17 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
 
     terminal = None
     try:
-        cli('up')
         terminal = Terminal(base + ['tui'], root)
+        terminal.expect(b'Live logs')
+        terminal.send(b'\x15')
+        terminal.expect(b'Confirm start')
+        assert not list((home / 'data').glob('*.owner')), 'Ctrl+U started without confirmation'
+        terminal.send(b'\x1b')
+        until(lambda: 'Confirm start' not in ' '.join(''.join(row) for row in terminal.screen), terminal)
+        assert not list((home / 'data').glob('*.owner')), 'Esc started services'
+        terminal.send(b'\x15')
+        terminal.expect(b'Confirm start')
+        terminal.send(b'\r')
         terminal.expect(b'log-line-99')
         def close_dialog(title):
             terminal.send(b'\x1b')
@@ -74,7 +83,7 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.send(b'\x1b[B')
         terminal.expect(b'Prepare a new group')
         close_dialog('Git operations')
-        terminal.send(b'\x15')
+        terminal.send(b'\x0f')
         terminal.expect(b'Profile URLs')
         terminal.expect(b'http://localhost:3456/app')
         close_dialog('Profile URLs')
@@ -84,6 +93,17 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.send(b'\x10urls\r')
         terminal.expect(b'Profile URLs')
         close_dialog('Profile URLs')
+        terminal.send(b'\x03')
+        terminal.expect(b'Confirm shutdown')
+        terminal.send(b'\r')  # stop but keep the TUI open
+        until(lambda: not list((home / 'data').glob('*.owner')), terminal)
+        terminal.expect(b'0 active')
+        assert terminal.process.poll() is None, 'Enter shutdown exited the TUI'
+        terminal.send(b'\x15')
+        terminal.expect(b'Confirm start')
+        terminal.send(b'\r')
+        until(lambda: bool(list((home / 'data').glob('*.owner'))), terminal)
+        terminal.expect(b'0 active')
         terminal.send(b'\x11')
         terminal.expect(b'Confirm detach')
         assert terminal.process.poll() is None, 'first Ctrl+Q detached'
@@ -124,6 +144,8 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.expect(b'Confirm shutdown')
         terminal.send(b'\x03')
         until(lambda: not list((home / 'data').glob('*.owner')), terminal)
+        until(lambda: terminal.process.poll() is not None, terminal)
+        assert terminal.process.returncode == 0, 'confirmed shutdown did not exit cleanly'
         (root / 'api/release').write_text('release')
         terminal.close()
         terminal = None

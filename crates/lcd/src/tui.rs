@@ -83,12 +83,13 @@ pub fn run(mut app: Application) -> Result<()> {
     let drafts = drafts::Drafts::new();
     let mut deferred = None;
     let mut detaching = false;
+    let mut exit_after_down = false;
     enable_raw_mode()?;
     let _restore = Restore;
     execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut s = State::default();
-    s.output.append("Ctrl+P opens every command. Ctrl+G git · Ctrl+U URLs · Ctrl+S resize · palette → apply · Ctrl+C confirms shutdown in two presses. Ctrl+Q confirms detach in two presses.\n");
+    s.output.append("Ctrl+P opens every command. Ctrl+G git · Ctrl+U start · Ctrl+O URLs · Ctrl+S resize · palette → apply · Ctrl+C: Enter stops services; Ctrl+C again stops and exits. Ctrl+Q confirms detach in two presses.\n");
     let (done_tx, done_rx) = mpsc::channel();
     let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
     let dropped = Arc::new(AtomicUsize::new(0));
@@ -130,6 +131,16 @@ pub fn run(mut app: Application) -> Result<()> {
                     log_repo,
                 } => {
                     let result = *result;
+                    if exit_after_down && s.active.get(&id).is_some_and(|name| name == "down") {
+                        exit_after_down = false;
+                        if result.is_ok() {
+                            detaching = true;
+                        } else {
+                            s.output.append(
+                                "Shutdown failed; staying open so you can inspect and retry.\n",
+                            );
+                        }
+                    }
                     if revision == s.revision
                         && result.is_ok()
                         && let Some(repo) = log_repo
@@ -351,7 +362,16 @@ pub fn run(mut app: Application) -> Result<()> {
                     s.output.append("Saving drafts before detach…\n");
                     continue;
                 }
-                Some(Some(Confirmation::Shutdown)) => Some(Command::Down),
+                Some(Some(Confirmation::Up)) => Some(Command::Up),
+                Some(Some(Confirmation::Down)) => {
+                    deferred = None;
+                    Some(Command::Down)
+                }
+                Some(Some(Confirmation::Shutdown)) => {
+                    exit_after_down = true;
+                    deferred = None;
+                    Some(Command::Down)
+                }
                 Some(None) => continue,
                 None => input::handle(key, &mut s, &app, &done_tx, &drafts),
             };
