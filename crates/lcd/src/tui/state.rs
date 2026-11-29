@@ -21,8 +21,13 @@ pub enum Modal {
         text: String,
     },
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confirmation {
+    Shutdown,
+    Detach,
+}
 pub struct State {
-    pub shutdown_confirmation: bool,
+    pub confirmation: Option<Confirmation>,
     pub draft_status: String,
     pub view: Option<View>,
     pub selected: String,
@@ -43,7 +48,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            shutdown_confirmation: false,
+            confirmation: None,
             draft_status: "saved".into(),
             view: None,
             selected: String::new(),

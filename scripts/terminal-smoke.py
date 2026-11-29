@@ -61,6 +61,12 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         cli('up')
         terminal = Terminal(base + ['tui'], root)
         terminal.expect(b'log-line-99')
+        terminal.send(b'\x11')
+        terminal.expect(b'Confirm detach')
+        assert terminal.process.poll() is None, 'first Ctrl+Q detached'
+        terminal.send(b'\x1b')
+        terminal.expect(b'Live logs')
+        assert terminal.process.poll() is None, 'Esc detached'
         terminal.send(b'f/line-50\r')
         terminal.expect(b'search retained: line-50')
         terminal.send(b'\x04\x1b[17~\x1b[17~')  # presence repo; logs -> output -> details

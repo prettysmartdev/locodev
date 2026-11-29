@@ -79,6 +79,8 @@ class Terminal:
     def close(self):
         if self.process.poll() is None:
             self.send(b'\x11')
+            self.expect(b'Confirm detach')
+            self.send(b'\x11')
         self.process.wait(timeout=5)
         assert self.process.returncode == 0
         assert termios.tcgetattr(self.slave) == self.before, 'terminal modes not restored'

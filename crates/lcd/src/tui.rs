@@ -17,7 +17,7 @@ use crossterm::{
 };
 use lcd_app::{Application, Command, Progress, Response, View};
 use ratatui::{Terminal, backend::CrosstermBackend};
-use state::{Modal, State};
+use state::{Confirmation, Modal, State};
 use std::{
     io::{self, IsTerminal},
     sync::{
@@ -80,7 +80,7 @@ pub fn run(mut app: Application) -> Result<()> {
     execute!(io::stdout(), EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut s = State::default();
-    s.output.append("Ctrl+P opens every command. Ctrl+G preview · palette → apply · Ctrl+C confirms shutdown in two presses. Ctrl+Q detaches.\n");
+    s.output.append("Ctrl+P opens every command. Ctrl+G preview · palette → apply · Ctrl+C confirms shutdown in two presses. Ctrl+Q confirms detach in two presses.\n");
     let (done_tx, done_rx) = mpsc::channel();
     let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
     let dropped = Arc::new(AtomicUsize::new(0));
@@ -318,13 +318,16 @@ pub fn run(mut app: Application) -> Result<()> {
             if key.kind != KeyEventKind::Press {
                 continue;
             }
-            let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-            if ctrl && matches!(key.code, KeyCode::Char('q')) {
-                detaching = true;
-                s.output.append("Saving drafts before detach…\n");
-                continue;
-            }
-            let action = input::handle(key, &mut s, &app, &done_tx, &drafts);
+            let action = match input::confirmation_key(key, &mut s) {
+                Some(Some(Confirmation::Detach)) => {
+                    detaching = true;
+                    s.output.append("Saving drafts before detach…\n");
+                    continue;
+                }
+                Some(Some(Confirmation::Shutdown)) => Some(Command::Down),
+                Some(None) => continue,
+                None => input::handle(key, &mut s, &app, &done_tx, &drafts),
+            };
             if matches!(&action, Some(Command::Git { action, .. }) if action == "save")
                 && !drafts.idle()
             {
@@ -337,7 +340,7 @@ pub fn run(mut app: Application) -> Result<()> {
         if let Some(command) = action {
             if s.busy() && !matches!(command, Command::Down | Command::Cancel { .. }) {
                 s.output
-                    .append("Busy; Ctrl+C opens shutdown confirmation, Ctrl+Q detaches.\n");
+                    .append("Busy; Ctrl+C opens shutdown confirmation, Ctrl+Q confirms detach in two presses.\n");
                 continue;
             }
             if matches!(command, Command::Down) && s.active.values().any(|name| name == "down") {

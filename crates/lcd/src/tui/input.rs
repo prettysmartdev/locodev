@@ -1,3 +1,4 @@
+use super::state::Confirmation;
 use super::*;
 use crossterm::event::KeyEvent;
 
@@ -8,9 +9,6 @@ pub(super) fn handle(
     done_tx: &mpsc::Sender<Finished>,
     drafts: &drafts::Drafts,
 ) -> Option<Command> {
-    if let Some(action) = shutdown_key(key, s) {
-        return action;
-    }
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let mut action = None;
     if !matches!(s.modal, Modal::None) {
@@ -249,7 +247,7 @@ pub(super) fn handle(
 fn choose(name: &str, s: &mut State) -> Option<Command> {
     match name {
         "down" => {
-            s.shutdown_confirmation = true;
+            s.confirmation = Some(Confirmation::Shutdown);
             None
         }
         "git" | "variant" | "open" | "logs" | "cancel" => {
@@ -290,17 +288,30 @@ pub(crate) fn shortcut(key: char) -> Option<Command> {
     }
 }
 
-// The confirmation overlays existing prompts/editors without discarding their input.
-fn shutdown_key(key: KeyEvent, s: &mut State) -> Option<Option<Command>> {
-    let confirm = key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
-    if s.shutdown_confirmation {
-        if confirm || key.code == KeyCode::Esc {
-            s.shutdown_confirmation = false;
+// Confirmation overlays preserve the prompt/editor underneath them.
+// Some(None) consumes a key without taking an action.
+pub(super) fn confirmation_key(key: KeyEvent, s: &mut State) -> Option<Option<Confirmation>> {
+    let requested = if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('c') => Some(Confirmation::Shutdown),
+            KeyCode::Char('q') => Some(Confirmation::Detach),
+            _ => None,
         }
-        return Some(confirm.then_some(Command::Down));
+    } else {
+        None
+    };
+    if let Some(pending) = s.confirmation {
+        if requested == Some(pending) {
+            s.confirmation = None;
+            return Some(Some(pending));
+        }
+        if key.code == KeyCode::Esc {
+            s.confirmation = None;
+        }
+        return Some(None);
     }
-    if confirm {
-        s.shutdown_confirmation = true;
+    if let Some(requested) = requested {
+        s.confirmation = Some(requested);
         return Some(None);
     }
     None
@@ -310,36 +321,44 @@ fn shutdown_key(key: KeyEvent, s: &mut State) -> Option<Option<Command>> {
 mod tests {
     use super::*;
     #[test]
-    fn shutdown_requires_second_ctrl_c_and_escape_preserves_input() {
-        let mut s = State {
-            modal: Modal::Input {
-                action: "variant".into(),
-                fields: vec![],
-                text: "dev".into(),
-            },
-            ..State::default()
-        };
-        s.active.insert(1, "up".into());
-        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(shutdown_key(ctrl_c, &mut s), Some(None));
-        assert!(s.shutdown_confirmation);
-        assert_eq!(
-            shutdown_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), &mut s),
-            Some(None)
-        );
-        assert!(s.shutdown_confirmation);
-        assert_eq!(
-            shutdown_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut s),
-            Some(None)
-        );
-        assert!(!s.shutdown_confirmation);
-        assert!(matches!(&s.modal, Modal::Input { text, .. } if text == "dev"));
-        assert_eq!(shutdown_key(ctrl_c, &mut s), Some(None));
-        assert_eq!(shutdown_key(ctrl_c, &mut s), Some(Some(Command::Down)));
-        assert!(!s.shutdown_confirmation);
-        assert!(s.busy());
+    fn confirmations_require_matching_second_key_and_escape_preserves_input() {
+        for (key, action, other) in [
+            ('c', Confirmation::Shutdown, 'q'),
+            ('q', Confirmation::Detach, 'c'),
+        ] {
+            let mut s = State {
+                modal: Modal::Input {
+                    action: "variant".into(),
+                    fields: vec![],
+                    text: "dev".into(),
+                },
+                ..State::default()
+            };
+            s.active.insert(1, "up".into());
+            let key = KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL);
+            assert_eq!(confirmation_key(key, &mut s), Some(None));
+            assert_eq!(s.confirmation, Some(action));
+            for ignored in [
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                KeyEvent::new(KeyCode::Char(other), KeyModifiers::CONTROL),
+            ] {
+                assert_eq!(confirmation_key(ignored, &mut s), Some(None));
+                assert_eq!(s.confirmation, Some(action));
+            }
+            assert_eq!(
+                confirmation_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), &mut s),
+                Some(None)
+            );
+            assert_eq!(s.confirmation, None);
+            assert!(matches!(&s.modal, Modal::Input { text, .. } if text == "dev"));
+            assert_eq!(confirmation_key(key, &mut s), Some(None));
+            assert_eq!(confirmation_key(key, &mut s), Some(Some(action)));
+            assert_eq!(s.confirmation, None);
+            assert!(s.busy());
+        }
+        let mut s = State::default();
         assert!(shortcut('x').is_none());
         assert!(choose("down", &mut s).is_none());
-        assert!(s.shutdown_confirmation);
+        assert_eq!(s.confirmation, Some(Confirmation::Shutdown));
     }
 }

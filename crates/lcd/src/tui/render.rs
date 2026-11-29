@@ -1,6 +1,6 @@
 use super::{
     chrome, palette,
-    state::{Modal, State},
+    state::{Confirmation, Modal, State},
 };
 use ratatui::{
     Frame,
@@ -143,20 +143,30 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             };
             frame.render_widget(
                 Paragraph::new(format!(
-                    "{field}: {text}\n{choices}\nEnter accepts · Esc cancels · Ctrl+Q detaches"
+                    "{field}: {text}\n{choices}\nEnter accepts · Esc cancels · Ctrl+Q confirms detach"
                 ))
                 .block(Block::bordered().title(action.as_str())),
                 area,
             );
         }
     }
-    if s.shutdown_confirmation {
+    if let Some(confirmation) = s.confirmation {
+        let (title, message) = match confirmation {
+            Confirmation::Shutdown => (
+                "Confirm shutdown",
+                "Stop services and cancel lifecycle work?\n\nCtrl+C again to confirm · Esc to cancel",
+            ),
+            Confirmation::Detach => (
+                "Confirm detach",
+                "Detach and leave services running?\n\nCtrl+Q again to confirm · Esc to cancel",
+            ),
+        };
         let rect = chrome::centered(area, 60, 7);
         frame.render_widget(Clear, rect);
         frame.render_widget(
-            Paragraph::new("Stop services and cancel lifecycle work?\n\nCtrl+C again to confirm · Esc to cancel")
+            Paragraph::new(message)
                 .wrap(ratatui::widgets::Wrap { trim: false })
-                .block(chrome::block("Confirm shutdown".into(), true))
+                .block(chrome::block(title.into(), true))
                 .style(chrome::tint(chrome::YELLOW)),
             rect,
         );
