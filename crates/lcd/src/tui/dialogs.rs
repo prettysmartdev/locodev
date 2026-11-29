@@ -13,31 +13,28 @@ pub const GIT: &[(&str, &str)] = &[
     ),
     (
         "prepare",
-        "Prepare a new group and shared branch plan; does not commit",
+        "New change — choose a branch, repositories and files",
     ),
     (
         "show",
-        "Review group revision, files, destinations and per-repo outcomes",
+        "Review change — files, destinations and per-repository progress",
     ),
     (
         "edit",
-        "Edit files, branches, commit messages and PR text; Ctrl+S validates and reviews",
+        "Edit change — file checkboxes and commit / PR forms",
     ),
-    (
-        "commit",
-        "Review group, then commit selected files at the supplied revision",
-    ),
+    ("commit", "Review and commit selected files"),
     (
         "push",
-        "Review group, then push reviewed commits; partial successes are retained",
+        "Review change, then push reviewed commits; partial successes are retained",
     ),
     (
         "pr",
-        "Review group, then create draft PRs in dependency order",
+        "Review change, then create draft PRs in dependency order",
     ),
     (
         "links",
-        "Review group, then refresh sibling links in PR bodies",
+        "Review change, then refresh sibling links in PR bodies",
     ),
 ];
 
@@ -66,7 +63,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
         Modal::GitMenu(index) => (
             "Git operations · ↑/↓ select · Enter choose · Esc close",
             GIT.iter()
-                .map(|(name, help)| ListItem::new(format!("{name:10} {help}")))
+                .map(|(_, help)| ListItem::new(*help))
                 .collect::<Vec<_>>(),
             *index,
         ),
@@ -90,18 +87,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             )
         }
         Modal::GitResult => {
-            let title = if let Some(lcd_app::Command::Git {
-                action,
-                group,
-                input,
-            }) = &s.git_pending
-            {
-                format!(
-                    "Review {action} · {group} · revision {input} · Enter executes · Esc cancels"
-                )
-            } else {
-                "Git result · ↑/↓ PgUp/PgDn scroll · Esc operations".into()
-            };
+            let title = "Git result · ↑/↓ scroll · E: edit change · Esc: operations";
             let text = s
                 .git_output
                 .visible(area.height.saturating_sub(2) as usize)
@@ -117,6 +103,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                     } else if line.starts_with("[[")
                         || line.starts_with("SUCCESS")
                         || line.starts_with("GROUP")
+                        || line.starts_with("CHANGE")
                         || line.starts_with("REPOSITORY")
                     {
                         Color::Cyan
@@ -135,7 +122,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             frame.render_widget(
                 Paragraph::new(lines)
                     .scroll((0, s.git_output.horizontal))
-                    .block(Block::bordered().title(crate::safe_text(&title))),
+                    .block(Block::bordered().title(crate::safe_text(title))),
                 area,
             );
             return;
@@ -151,62 +138,4 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
         area,
         &mut state,
     );
-}
-
-pub fn overview(text: &str) -> String {
-    let Ok(doc) = text.parse::<toml::Value>() else {
-        return text.into();
-    };
-    let Some(repos) = doc.get("repos").and_then(toml::Value::as_array) else {
-        return text.into();
-    };
-    let value = |v: &toml::Value, key: &str| -> String {
-        v.get(key)
-            .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned))
-            .unwrap_or_default()
-    };
-    let mut summary = format!(
-        "GROUP OVERVIEW\nRevision: {}   Phase: {}   Branch: {}\n\n",
-        value(&doc, "revision"),
-        value(&doc, "phase"),
-        value(&doc, "branch")
-    );
-    for repo in repos {
-        summary += &format!(
-            "REPOSITORY {}\n  Destination: {} / {} → {} (base {})\n  Files: {}\n  Commit message: {}\n  PR title: {}\n  Outcome: commit {} · pushed {} · PR {} · linked {}\n",
-            value(repo, "repo"),
-            value(repo, "remote"),
-            value(repo, "origin"),
-            value(repo, "branch"),
-            value(repo, "base"),
-            value(repo, "files"),
-            value(repo, "message"),
-            value(repo, "title"),
-            value(repo, "commit"),
-            value(repo, "pushed"),
-            value(repo, "pr"),
-            value(repo, "linked")
-        );
-        let error = value(repo, "error");
-        if !error.is_empty() {
-            summary += &format!("ERROR: {error}\n");
-        }
-        summary += "\n";
-    }
-    summary + "DETAILS · complete group document\n" + text
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn group_summary_retains_review_evidence_and_errors() {
-        let document = "revision = 4\nphase = 'reviewed'\nbranch = 'feature'\n[[repos]]\nrepo = 'api'\nfiles = ['main.rs']\nerror = 'push rejected'\n";
-        let text = overview(document);
-        assert!(text.contains("Revision: 4"));
-        assert!(text.contains("REPOSITORY api"));
-        assert!(text.contains("ERROR: push rejected"));
-        assert!(text.ends_with(document));
-        assert_eq!(overview("not a group"), "not a group");
-    }
 }

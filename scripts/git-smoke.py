@@ -48,53 +48,85 @@ command={{argv=["true"]}}
              "git", action, group, str(value)], cwd=repo, text=True, stderr=subprocess.PIPE,
         )
 
-    document = lcd("prepare", value="feature/smoke")
-    document = document.replace("files = []", 'files = ["source"]')
-    document = document.replace('message = ""', 'message = "Smoke commit"')
-    lcd("save", value=document)
-    # Exercise the actual multiline TUI editor, detach, reconnect, and submit.
-    def editor(submit=False):
-        terminal = Terminal(
-            [str(LCD), "--home", str(root / "home"), "--profile", str(profile)], repo
-        )
-        process = terminal.process
-        expect = terminal.expect
+    def open_tui():
+        terminal = Terminal([str(LCD), "--home", str(root / "home"), "--profile", str(profile)], repo)
+        terminal.expect(b"Operation output")
+        return terminal
+
+    def choose(terminal, index):
+        terminal.send(b"\x07")
+        terminal.expect(b"Git operations")
+        terminal.send(b"\x1b[B" * index + b"\r")
+
+    def wait_for(terminal, predicate):
+        deadline = time.monotonic() + 12
+        while not predicate():
+            terminal.read()
+            assert time.monotonic() < deadline, '\n'.join(''.join(r) for r in terminal.screen)
+
+    def stored():
+        with sqlite3.connect(root / "home/data/db.sqlite") as db:
+            return db.execute("SELECT id, editor, document FROM git_groups").fetchone()
+
+    terminal = open_tui()
+    try:
+        choose(terminal, 1)  # New change; no ID prompt
+        terminal.expect(b"shared branch name")
+        terminal.send(b"feature/smoke\r")
+        terminal.expect(b"Include api")
+        terminal.send(b"\x1b[B" * 7 + b"\r")  # select source
+        terminal.send(b"\x1b[A" * 3 + b"\r")  # commit message
+        terminal.expect(b"Arrow keys: move")
+        terminal.send(b"Smoke commit\r\rMultiline authored body")
+        terminal.send(b"\x1b")
+        wait_for(terminal, lambda: "Arrow keys: move" not in ' '.join(''.join(r) for r in terminal.screen))
+        terminal.send(b"\x1b[A\r")  # base branch
+        terminal.expect(b"Arrow keys: move")
+        terminal.send(b"main\r")
+        wait_for(terminal, lambda: "Arrow keys: move" not in ' '.join(''.join(r) for r in terminal.screen))
+        terminal.close()
+    finally:
+        if terminal.process.poll() is None:
+            terminal.process.kill()
+            terminal.process.wait()
+    group_id, draft, _ = stored()
+    assert tomllib.loads(draft)["repos"][0]["message"] == "Smoke commit\n\nMultiline authored body"
+    assert tomllib.loads(draft)["repos"][0]["files"] == ["source"]
+    terminal = open_tui()
+    try:
+        choose(terminal, 3)  # Edit change; select by branch
+        terminal.expect(b"Choose change")
+        terminal.expect(b"feature/smoke")
+        terminal.send(b"\r")
+        terminal.expect(b"Include api")
+        terminal.expect(b"Multiline authored body")
+        terminal.send(b"\x13")
+        terminal.expect(b"SUCCESS / REVIEW")
+        wait_for(terminal, lambda: stored()[1] is None)
+        terminal.close()
+    finally:
+        if terminal.process.poll() is None:
+            terminal.process.kill()
+            terminal.process.wait()
+    for phase in ("commit", "push"):
+        group = tomllib.loads(lcd("show", group_id))
+        terminal = open_tui()
         try:
-            expect(b"Operation output")
-            terminal.send(b"\x08")  # palette; git is the first action
-            expect(b"git")
+            choose(terminal, 4 if phase == "commit" else 5)
+            terminal.expect(b"Choose change")
             terminal.send(b"\r")
-            expect(b"action:")
-            terminal.send(b"edit\r")
-            expect(b"group ID")
-            terminal.send(b"smoke\r")
-            expect(b"draft saved")
-            terminal.send(b"\x13" if submit else b"# retained draft\r")
-            deadline = time.monotonic() + 8
-            while True:
-                with sqlite3.connect(root / "home/data/db.sqlite") as db:
-                    draft = db.execute("SELECT editor FROM git_groups WHERE id='smoke'").fetchone()[0]
-                if (submit and draft is None) or (not submit and draft and draft.startswith("# retained draft\n")):
-                    break
-                assert time.monotonic() < deadline, draft
-                terminal.read()
+            terminal.expect(("Review " + phase).encode())
+            terminal.send(b"\r")  # TUI carries the reviewed revision internally
+            terminal.expect(b"SUCCESS / REVIEW")
             terminal.close()
         finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-                os.close(terminal.master)
-                os.close(terminal.slave)
-
-    editor()
-    editor(submit=True)
-    for phase in ("commit", "push"):
-        group = tomllib.loads(lcd("show"))
-        assert "accepted" in lcd(phase, value=group["revision"])
+            if terminal.process.poll() is None:
+                terminal.process.kill()
+                terminal.process.wait()
         # CLI has exited: the detached worker must still finish independently.
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
-            group = tomllib.loads(lcd("show"))
+            group = tomllib.loads(lcd("show", group_id))
             if group["phase"] == f"{phase} completed":
                 break
             assert "needs attention" not in group["phase"], group

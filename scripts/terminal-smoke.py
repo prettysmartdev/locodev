@@ -81,7 +81,7 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.send(b'\x07')
         terminal.expect(b'Git operations')
         terminal.send(b'\x1b[B')
-        terminal.expect(b'Prepare a new group')
+        terminal.expect(b'New change')
         close_dialog('Git operations')
         terminal.send(b'\x0f')
         terminal.expect(b'Profile URLs')
@@ -133,7 +133,7 @@ command={argv=["sh","-c","echo $$ > service.pid; echo other-generation; exec sle
         terminal.send(b'\x14')  # Ctrl+T: progress must render before command completion
         until(lambda: (root / 'api/test.pid').exists(), terminal)
         terminal.send(b'\x1b[17~\x1b[17~')  # details -> logs -> output
-        terminal.expect(b'test')
+        terminal.expect(b'1 active')  # full command text may wrap outside this tiny viewport
         terminal.send(b'\x03')  # confirmation remains accessible while busy
         terminal.expect(b'Confirm shutdown')
         assert list((home / 'data').glob('*.owner')), 'first Ctrl+C stopped services'

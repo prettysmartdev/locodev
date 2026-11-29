@@ -725,6 +725,8 @@ dependencies = [
  "rusqlite",
  "tempfile",
  "toml",
+ "unicode-segmentation",
+ "unicode-width",
  "vt100",
 ]
 

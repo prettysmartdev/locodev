@@ -46,7 +46,8 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
         areas[2],
     );
     chrome::footer(frame, s, areas[3]);
-    match &s.modal {
+    let busy = s.busy();
+    match &mut s.modal {
         Modal::None => {}
         Modal::GitMenu(_) | Modal::Urls(_) | Modal::GitResult => super::dialogs::draw(frame, s),
         Modal::Palette { index, query } => {
@@ -69,7 +70,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             let items: Vec<_> = names
                 .iter()
                 .map(|name| {
-                    let why = if s.busy() && !matches!(*name, "down" | "cancel") {
+                    let why = if busy && !matches!(*name, "down" | "cancel") {
                         " · busy"
                     } else if *name == "apply" && s.preview.is_none() {
                         " · preview first"
@@ -96,26 +97,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 parts[2],
             );
         }
-        Modal::GitEditor {
-            group,
-            text,
-            cursor,
-        } => {
-            frame.render_widget(Clear, area);
-            let line = text[..*cursor].bytes().filter(|b| *b == b'\n').count();
-            let top = line.saturating_sub(area.height.saturating_sub(5) as usize);
-            let mut visible = text.clone();
-            visible.insert(*cursor, '▏');
-            frame.render_widget(
-                Paragraph::new(crate::safe_text(&visible))
-                    .scroll((top as u16, 0))
-                    .block(Block::bordered().title(format!(
-                        "Git {group}: Ctrl+S review · Esc close · draft {}",
-                        s.draft_status
-                    ))),
-                area,
-            );
-        }
+        Modal::Git(screen) => super::git_ui::draw(frame, screen, &s.draft_status),
         Modal::Input {
             action,
             fields,
@@ -124,13 +106,6 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
             let area = chrome::centered(area, 72, 8);
             frame.render_widget(Clear, area);
             let field = match action.as_str() {
-                "git" if fields.is_empty() => {
-                    "action: inspect/prepare/show/edit/save/commit/push/pr/links"
-                }
-                "git" if fields.len() == 1 && fields[0] == "inspect" => "repository name",
-                "git" if fields.len() == 1 => "group ID",
-                "git" if fields[0] == "prepare" => "shared branch name (creates a draft plan only)",
-                "git" => "reviewed revision number (shown by show/save; review follows)",
                 "open" if fields.is_empty() => "repository",
                 "open" => "URL name",
                 "logs" => "repository (empty = supervisor)",
@@ -138,12 +113,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 "search" => "search retained content",
                 _ => "value",
             };
-            let choices = if action == "git" {
-                super::dialogs::GIT
-                    .iter()
-                    .find(|(name, _)| fields.first().is_some_and(|f| f == name))
-                    .map_or(String::new(), |(name, help)| format!("Git {name}\n{help}"))
-            } else if action == "variant" {
+            let choices = if action == "variant" {
                 s.view.as_ref().map_or(String::new(), |v| {
                     format!("Available: {}", v.variants.join(", "))
                 })

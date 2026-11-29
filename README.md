@@ -55,7 +55,7 @@ navigate panes. Ctrl+G (or **git** in the Ctrl+P palette) opens Git operations:
 inspect, prepare, show, edit/review, commit, push, draft PRs, and links. Git results
 have a full-screen, color-coded, scrollable view (respects `NO_COLOR`). Commit,
 push, PR and link actions show the group for review before Enter executes the
-specified revision; Esc cancels. In the Git editor, Ctrl+S still saves for review.
+selected change; Esc cancels. Changes are selected by branch, with IDs and revisions handled internally. Repository/file checkboxes and dedicated text fields replace document editing. Multiline editors wrap at words and support all four arrow keys across wrapped lines; Esc returns to the form, and Ctrl+S on the form saves for review.
 Ctrl+O (or **urls** in the palette) lists named URLs for the current profile
 variant across repositories; use arrows and Enter to open one in the browser.
 Configured URLs are listed without claiming that their HTTP endpoints are healthy.

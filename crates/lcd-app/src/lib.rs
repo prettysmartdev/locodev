@@ -6,7 +6,7 @@ mod adapters;
 mod commands;
 mod context;
 mod git;
-pub use git::{GitHost, Group as GitGroup};
+pub use git::{GitEdit, GitFile, GitHost, Group as GitGroup};
 mod view;
 pub use adapters::{System, await_start};
 use anyhow::{Context, Result, ensure};

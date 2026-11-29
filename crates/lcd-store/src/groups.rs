@@ -99,6 +99,28 @@ impl Store {
     }
 }
 
+impl Store {
+    pub fn git_groups(&self, environment: &str) -> Result<Vec<(String, Group)>> {
+        let mut statement = self
+            .0
+            .prepare("SELECT id FROM git_groups WHERE environment=?1 ORDER BY rowid DESC")?;
+        let ids = statement
+            .query_map([environment], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        ids.into_iter()
+            .map(|id| {
+                let group = self
+                    .load_group(environment, &id)?
+                    .ok_or_else(|| StoreError {
+                        kind: Failure::Corrupt,
+                        detail: "Git group disappeared".into(),
+                    })?;
+                Ok((id, group))
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

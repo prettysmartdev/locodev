@@ -22,15 +22,7 @@ pub(super) fn handle(
                 }
                 KeyCode::Enter => {
                     let (name, _) = super::dialogs::GIT[index];
-                    s.modal = Modal::Input {
-                        action: "git".into(),
-                        fields: vec![name.into()],
-                        text: if name == "inspect" {
-                            s.selected.clone()
-                        } else {
-                            String::new()
-                        },
-                    };
+                    super::git_ui::choose(name, s, app, done_tx);
                 }
                 _ => s.modal = Modal::GitMenu(index),
             },
@@ -58,10 +50,13 @@ pub(super) fn handle(
                 s.modal = Modal::GitResult;
                 match key.code {
                     KeyCode::Esc => {
-                        s.git_pending = None;
                         s.modal = Modal::GitMenu(0);
                     }
-                    KeyCode::Enter if !s.busy() => action = s.git_pending.take(),
+                    KeyCode::Char('e') if !s.busy() => {
+                        if let Some(id) = s.git_selected.clone() {
+                            super::git_ui::edit(s, app, done_tx, id);
+                        }
+                    }
                     KeyCode::Up => s.git_output.scroll(-1),
                     KeyCode::Down => s.git_output.scroll(1),
                     KeyCode::PageUp => s.git_output.scroll(-10),
@@ -80,62 +75,8 @@ pub(super) fn handle(
                     _ => {}
                 }
             }
-            Modal::GitEditor {
-                group,
-                mut text,
-                mut cursor,
-            } => {
-                let before = text.clone();
-                match key.code {
-                    KeyCode::Esc => return None,
-                    KeyCode::Char('s') if ctrl => {
-                        drafts.save(app, &group, &text);
-                        s.modal = Modal::GitEditor {
-                            group: group.clone(),
-                            text: text.clone(),
-                            cursor,
-                        };
-                        return Some(Command::Git {
-                            action: "save".into(),
-                            group,
-                            input: text,
-                        });
-                    }
-                    KeyCode::Left => {
-                        if cursor > 0 {
-                            cursor = text[..cursor].char_indices().last().map_or(0, |(i, _)| i);
-                        }
-                    }
-                    KeyCode::Right => {
-                        if cursor < text.len() {
-                            cursor += text[cursor..].chars().next().unwrap().len_utf8();
-                        }
-                    }
-                    KeyCode::Home => cursor = 0,
-                    KeyCode::End => cursor = text.len(),
-                    KeyCode::Enter if text.len() < 1024 * 1024 => {
-                        text.insert(cursor, '\n');
-                        cursor += 1;
-                    }
-                    KeyCode::Backspace if cursor > 0 => {
-                        let prev = text[..cursor].char_indices().last().map_or(0, |(i, _)| i);
-                        text.drain(prev..cursor);
-                        cursor = prev;
-                    }
-                    KeyCode::Char(c) if !ctrl && text.len() < 1024 * 1024 => {
-                        text.insert(cursor, c);
-                        cursor += c.len_utf8();
-                    }
-                    _ => {}
-                }
-                if text != before {
-                    drafts.save(app, &group, &text);
-                }
-                s.modal = Modal::GitEditor {
-                    group,
-                    text,
-                    cursor,
-                };
+            Modal::Git(screen) => {
+                return super::git_ui::handle(key, *screen, s, app, done_tx, drafts);
             }
             Modal::Palette {
                 mut index,
@@ -195,26 +136,7 @@ pub(super) fn handle(
                         }
                     } else {
                         fields.push(text);
-                        if name == "git" && fields.len() == 2 && fields[0] == "edit" {
-                            let app = app.clone();
-                            let tx = done_tx.clone();
-                            let group = fields[1].clone();
-                            s.active.insert(0, "load draft".into());
-                            thread::spawn(move || {
-                                let text = app.git_draft(&group).map_err(|e| e.to_string());
-                                let _ = tx.send(Finished::Draft { group, text });
-                            });
-                            return None;
-                        }
-                        if name == "git"
-                            && fields.len() == 2
-                            && ["inspect", "show"].contains(&fields[0].as_str())
-                        {
-                            fields.push(String::new());
-                        }
-                        if (name == "open" && fields.len() < 2)
-                            || (name == "git" && fields.len() < 3)
-                        {
+                        if name == "open" && fields.len() < 2 {
                             s.modal = Modal::Input {
                                 action: name,
                                 fields,
@@ -222,21 +144,7 @@ pub(super) fn handle(
                             };
                         } else {
                             match Command::from_arguments(&name, &fields) {
-                                Ok(command) => {
-                                    if name == "git"
-                                        && ["commit", "push", "pr", "links"]
-                                            .contains(&fields[0].as_str())
-                                    {
-                                        s.git_pending = Some(command);
-                                        action = Some(Command::Git {
-                                            action: "show".into(),
-                                            group: fields[1].clone(),
-                                            input: String::new(),
-                                        });
-                                    } else {
-                                        action = Some(command);
-                                    }
-                                }
+                                Ok(command) => action = Some(command),
                                 Err(e) => s.output.append(&format!("{e}\n")),
                             }
                         }
