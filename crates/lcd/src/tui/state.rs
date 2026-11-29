@@ -10,6 +10,9 @@ pub enum Modal {
         index: usize,
         query: String,
     },
+    GitMenu(usize),
+    GitResult,
+    Urls(usize),
     GitEditor {
         group: String,
         text: String,
@@ -28,6 +31,10 @@ pub enum Confirmation {
 }
 pub struct State {
     pub confirmation: Option<Confirmation>,
+    pub output_large: bool,
+    pub pane_areas: [ratatui::layout::Rect; 3],
+    pub git_output: Buffer,
+    pub git_pending: Option<Command>,
     pub draft_status: String,
     pub view: Option<View>,
     pub selected: String,
@@ -49,6 +56,10 @@ impl Default for State {
     fn default() -> Self {
         Self {
             confirmation: None,
+            output_large: false,
+            pane_areas: [ratatui::layout::Rect::default(); 3],
+            git_output: Buffer::default(),
+            git_pending: None,
             draft_status: "saved".into(),
             view: None,
             selected: String::new(),

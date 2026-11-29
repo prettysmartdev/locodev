@@ -23,11 +23,12 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     .spacing(if area.height >= 18 { 1 } else { 0 })
     .split(area);
     chrome::tabs(frame, s, areas[0]);
+    s.pane_areas = [Rect::default(); 3];
     if area.height >= 26 && area.width >= 80 {
         let panels = Layout::vertical([
             Constraint::Length(6),
-            Constraint::Min(4),
-            Constraint::Length(6),
+            Constraint::Percentage(if s.output_large { 25 } else { 75 }),
+            Constraint::Percentage(if s.output_large { 75 } else { 25 }),
         ])
         .spacing(1)
         .split(areas[1]);
@@ -39,7 +40,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     }
     frame.render_widget(
         Paragraph::new(
-            "Ctrl+P palette · Ctrl+A/D tabs · F6 pane · Ctrl+C shutdown · Ctrl+Q detach",
+            "Ctrl+P palette · Ctrl+A/D tabs · Ctrl+S resize · Ctrl+G git · Ctrl+U URLs · Ctrl+C shutdown · Ctrl+Q detach",
         )
         .style(chrome::tint(chrome::MUTED)),
         areas[2],
@@ -47,6 +48,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     chrome::footer(frame, s, areas[3]);
     match &s.modal {
         Modal::None => {}
+        Modal::GitMenu(_) | Modal::Urls(_) | Modal::GitResult => super::dialogs::draw(frame, s),
         Modal::Palette { index, query } => {
             let rect = chrome::centered(area, 64, 18);
             frame.render_widget(Clear, rect);
@@ -125,8 +127,10 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 "git" if fields.is_empty() => {
                     "action: inspect/prepare/show/edit/save/commit/push/pr/links"
                 }
-                "git" if fields.len() == 1 => "group ID (repo for inspect)",
-                "git" => "input: branch for prepare, revision for effects, empty for show",
+                "git" if fields.len() == 1 && fields[0] == "inspect" => "repository name",
+                "git" if fields.len() == 1 => "group ID",
+                "git" if fields[0] == "prepare" => "shared branch name (creates a draft plan only)",
+                "git" => "reviewed revision number (shown by show/save; review follows)",
                 "open" if fields.is_empty() => "repository",
                 "open" => "URL name",
                 "logs" => "repository (empty = supervisor)",
@@ -134,7 +138,12 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 "search" => "search retained content",
                 _ => "value",
             };
-            let choices = if action == "variant" {
+            let choices = if action == "git" {
+                super::dialogs::GIT
+                    .iter()
+                    .find(|(name, _)| fields.first().is_some_and(|f| f == name))
+                    .map_or(String::new(), |(name, help)| format!("Git {name}\n{help}"))
+            } else if action == "variant" {
                 s.view.as_ref().map_or(String::new(), |v| {
                     format!("Available: {}", v.variants.join(", "))
                 })
@@ -173,6 +182,7 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     }
 }
 fn pane_view(frame: &mut Frame, s: &mut State, pane: usize, rect: Rect) {
+    s.pane_areas[pane] = rect;
     let label = match pane {
         0 => format!("Repository {}", s.selected),
         1 => format!(
@@ -198,6 +208,20 @@ fn pane_view(frame: &mut Frame, s: &mut State, pane: usize, rect: Rect) {
 mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
+    #[test]
+    fn expanded_output_gets_more_space_and_dialogs_fit() {
+        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut state = State::default();
+        terminal.draw(|f| draw(f, &mut state)).unwrap();
+        assert!(state.pane_areas[1].height > state.pane_areas[2].height);
+        state.output_large = true;
+        terminal.draw(|f| draw(f, &mut state)).unwrap();
+        assert!(state.pane_areas[2].height > state.pane_areas[1].height);
+        for modal in [Modal::GitMenu(7), Modal::Urls(0), Modal::GitResult] {
+            state.modal = modal;
+            terminal.draw(|f| draw(f, &mut state)).unwrap();
+        }
+    }
     #[test]
     fn resize_small_and_palette_keep_controls_and_views_accessible() {
         for (w, h) in [(160, 40), (40, 12), (20, 6), (1, 1)] {

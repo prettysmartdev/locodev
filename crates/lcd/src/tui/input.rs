@@ -14,6 +14,72 @@ pub(super) fn handle(
     if !matches!(s.modal, Modal::None) {
         let modal = std::mem::take(&mut s.modal);
         match modal {
+            Modal::GitMenu(index) => match key.code {
+                KeyCode::Esc => {}
+                KeyCode::Up => s.modal = Modal::GitMenu(index.saturating_sub(1)),
+                KeyCode::Down => {
+                    s.modal = Modal::GitMenu((index + 1).min(super::dialogs::GIT.len() - 1))
+                }
+                KeyCode::Enter => {
+                    let (name, _) = super::dialogs::GIT[index];
+                    s.modal = Modal::Input {
+                        action: "git".into(),
+                        fields: vec![name.into()],
+                        text: if name == "inspect" {
+                            s.selected.clone()
+                        } else {
+                            String::new()
+                        },
+                    };
+                }
+                _ => s.modal = Modal::GitMenu(index),
+            },
+            Modal::Urls(index) => {
+                let urls = super::dialogs::urls(s);
+                let index = index.min(urls.len().saturating_sub(1));
+                match key.code {
+                    KeyCode::Esc => {}
+                    KeyCode::Up => s.modal = Modal::Urls(index.saturating_sub(1)),
+                    KeyCode::Down => {
+                        s.modal = Modal::Urls((index + 1).min(urls.len().saturating_sub(1)))
+                    }
+                    KeyCode::Enter if !urls.is_empty() => {
+                        let (repo, name, _) = &urls[index];
+                        action = Some(Command::Open {
+                            repo: repo.clone(),
+                            name: name.clone(),
+                        });
+                        s.modal = Modal::Urls(index);
+                    }
+                    _ => s.modal = Modal::Urls(index),
+                }
+            }
+            Modal::GitResult => {
+                s.modal = Modal::GitResult;
+                match key.code {
+                    KeyCode::Esc => {
+                        s.git_pending = None;
+                        s.modal = Modal::GitMenu(0);
+                    }
+                    KeyCode::Enter if !s.busy() => action = s.git_pending.take(),
+                    KeyCode::Up => s.git_output.scroll(-1),
+                    KeyCode::Down => s.git_output.scroll(1),
+                    KeyCode::PageUp => s.git_output.scroll(-10),
+                    KeyCode::PageDown => s.git_output.scroll(10),
+                    KeyCode::Home => {
+                        s.git_output.top = 0;
+                        s.git_output.follow = false;
+                    }
+                    KeyCode::Left => {
+                        s.git_output.horizontal = s.git_output.horizontal.saturating_sub(8)
+                    }
+                    KeyCode::Right => {
+                        s.git_output.horizontal = s.git_output.horizontal.saturating_add(8)
+                    }
+                    KeyCode::End => s.git_output.follow = true,
+                    _ => {}
+                }
+            }
             Modal::GitEditor {
                 group,
                 mut text,
@@ -140,6 +206,12 @@ pub(super) fn handle(
                             });
                             return None;
                         }
+                        if name == "git"
+                            && fields.len() == 2
+                            && ["inspect", "show"].contains(&fields[0].as_str())
+                        {
+                            fields.push(String::new());
+                        }
                         if (name == "open" && fields.len() < 2)
                             || (name == "git" && fields.len() < 3)
                         {
@@ -150,7 +222,21 @@ pub(super) fn handle(
                             };
                         } else {
                             match Command::from_arguments(&name, &fields) {
-                                Ok(command) => action = Some(command),
+                                Ok(command) => {
+                                    if name == "git"
+                                        && ["commit", "push", "pr", "links"]
+                                            .contains(&fields[0].as_str())
+                                    {
+                                        s.git_pending = Some(command);
+                                        action = Some(Command::Git {
+                                            action: "show".into(),
+                                            group: fields[1].clone(),
+                                            input: String::new(),
+                                        });
+                                    } else {
+                                        action = Some(command);
+                                    }
+                                }
                                 Err(e) => s.output.append(&format!("{e}\n")),
                             }
                         }
@@ -192,7 +278,12 @@ pub(super) fn handle(
             }
             KeyCode::Char('a') => s.select_repo(-1),
             KeyCode::Char('d') => s.select_repo(1),
-            KeyCode::Char('g') => action = Some(Command::Preview),
+            KeyCode::Char('g') => action = choose("git", s),
+            KeyCode::Char('u') => action = choose("urls", s),
+            KeyCode::Char('s') => {
+                s.output_large = !s.output_large;
+                s.pane = if s.output_large { 2 } else { 1 };
+            }
             KeyCode::Char('b') => action = choose("open", s),
             KeyCode::Char(c) => action = shortcut(c),
             _ => {}
@@ -250,7 +341,15 @@ fn choose(name: &str, s: &mut State) -> Option<Command> {
             s.confirmation = Some(Confirmation::Shutdown);
             None
         }
-        "git" | "variant" | "open" | "logs" | "cancel" => {
+        "git" => {
+            s.modal = Modal::GitMenu(0);
+            None
+        }
+        "urls" => {
+            s.modal = Modal::Urls(0);
+            None
+        }
+        "variant" | "open" | "logs" | "cancel" => {
             s.modal = Modal::Input {
                 action: name.into(),
                 fields: vec![],
@@ -268,7 +367,7 @@ fn choose(name: &str, s: &mut State) -> Option<Command> {
             }),
             None => {
                 s.output.append(
-                    "Preview first (Ctrl+G); review the stop/start plan before applying.\n",
+                    "Choose preview from the palette first; review the stop/start plan before applying.\n",
                 );
                 None
             }
@@ -279,10 +378,8 @@ fn choose(name: &str, s: &mut State) -> Option<Command> {
 pub(crate) fn shortcut(key: char) -> Option<Command> {
     match key {
         'v' => Some(Command::Validate),
-        'u' => Some(Command::Up),
         't' => Some(Command::Test),
         'o' => Some(Command::Doctor),
-        's' => Some(Command::Probe),
         'l' => Some(Command::Plan),
         _ => None,
     }
@@ -315,6 +412,30 @@ pub(super) fn confirmation_key(key: KeyEvent, s: &mut State) -> Option<Option<Co
         return Some(None);
     }
     None
+}
+
+pub(super) fn mouse(event: crossterm::event::MouseEvent, s: &mut State) {
+    use crossterm::event::MouseEventKind;
+    let delta = match event.kind {
+        MouseEventKind::ScrollUp => -3,
+        MouseEventKind::ScrollDown => 3,
+        _ => return,
+    };
+    if matches!(s.modal, Modal::GitResult) {
+        s.git_output.scroll(delta);
+        return;
+    }
+    if !matches!(s.modal, Modal::None) {
+        return;
+    }
+    if let Some(pane) = s
+        .pane_areas
+        .iter()
+        .position(|r| r.contains((event.column, event.row).into()))
+    {
+        s.pane = pane;
+        s.buffer().scroll(delta);
+    }
 }
 
 #[cfg(test)]
@@ -360,5 +481,39 @@ mod tests {
         assert!(shortcut('x').is_none());
         assert!(choose("down", &mut s).is_none());
         assert_eq!(s.confirmation, Some(Confirmation::Shutdown));
+    }
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    #[test]
+    fn wheel_targets_the_hovered_pane_and_modal() {
+        let mut s = State::default();
+        s.output.append("one\ntwo\nthree\nfour\nfive\n");
+        s.output.visible(1);
+        s.pane_areas[2] = ratatui::layout::Rect::new(0, 10, 80, 10);
+        let mouse = MouseEvent {
+            kind: MouseEventKind::ScrollUp,
+            column: 10,
+            row: 12,
+            modifiers: KeyModifiers::NONE,
+        };
+        super::mouse(mouse, &mut s);
+        assert_eq!(s.pane, 2);
+        assert!(!s.output.follow);
+        assert_eq!(s.output.visible(1).to_string().trim(), "two");
+        s.modal = Modal::Urls(0);
+        super::mouse(mouse, &mut s);
+        assert_eq!(s.output.visible(1).to_string().trim(), "two");
+        s.modal = Modal::GitResult;
+        s.git_output.append("a\nb\nc\nd\ne\n");
+        s.git_output.top = 4;
+        super::mouse(mouse, &mut s);
+        assert_eq!(s.git_output.visible(1).to_string().trim(), "b");
+    }
+    #[test]
+    fn palette_routes_to_dedicated_dialogs() {
+        let mut s = State::default();
+        assert!(choose("git", &mut s).is_none());
+        assert!(matches!(s.modal, Modal::GitMenu(0)));
+        assert!(choose("urls", &mut s).is_none());
+        assert!(matches!(s.modal, Modal::Urls(0)));
     }
 }

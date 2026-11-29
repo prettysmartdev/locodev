@@ -46,3 +46,18 @@ The [terminal interface](docs/04-terminal-interface.md) has live repository stat
 - [Development guide](docs/08-development.md) — build, test and contribute.
 
 locodev is an initial working bootstrap. Service commands must stay in the foreground. See [current limits and recovery](docs/07-state-and-recovery.md).
+
+### Terminal controls
+
+Ctrl+S swaps the large pane between Live logs and Operation output and focuses it.
+Mouse-wheel scrolling targets the pane under the pointer; F6 and PgUp/PgDn also
+navigate panes. Ctrl+G (or **git** in the Ctrl+P palette) opens Git operations:
+inspect, prepare, show, edit/review, commit, push, draft PRs, and links. Git results
+have a full-screen, color-coded, scrollable view (respects `NO_COLOR`). Commit,
+push, PR and link actions show the group for review before Enter executes the
+specified revision; Esc cancels. In the Git editor, Ctrl+S still saves for review.
+Ctrl+U (or **urls** in the palette) lists named URLs for the current profile
+variant across repositories; use arrows and Enter to open one in the browser.
+Configured URLs are listed without claiming that their HTTP endpoints are healthy.
+Start services, probe state, and preview variant changes using **up**, **probe**,
+and **preview** in the palette; **apply** applies a reviewed variant preview.

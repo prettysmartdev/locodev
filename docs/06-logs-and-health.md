@@ -22,7 +22,7 @@ The default `probe_format = "exit_status"` on a repo and `ready_format = "exit_s
 
 ## Interpret health and stale evidence
 
-Typed snapshots retain kind, subject, configuration generation, timestamp, outcome and diagnostic. Status marks evidence older than 30 seconds, from another generation, or from a future timestamp as stale. Refresh explicitly with `probe`/`doctor` (Ctrl+S/Ctrl+O); status never schedules project commands. Live supervisor evidence establishes liveness separately. A running service without a readiness criterion has **unknown readiness**. Presence-only repositories are present/missing, and finite build outcomes remain separate from service health. Probe results never select another variant or grant process ownership. Failed checks remain visible in CLI/TUI status and include retry guidance.
+Typed snapshots retain kind, subject, configuration generation, timestamp, outcome and diagnostic. Status marks evidence older than 30 seconds, from another generation, or from a future timestamp as stale. Refresh explicitly with `probe`/`doctor` (palette `probe` / Ctrl+O); status never schedules project commands. Live supervisor evidence establishes liveness separately. A running service without a readiness criterion has **unknown readiness**. Presence-only repositories are present/missing, and finite build outcomes remain separate from service health. Probe results never select another variant or grant process ownership. Failed checks remain visible in CLI/TUI status and include retry guidance.
 
 ---
 

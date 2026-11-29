@@ -1,5 +1,6 @@
 mod buffer;
 mod chrome;
+mod dialogs;
 mod drafts;
 mod input;
 mod palette;
@@ -11,7 +12,9 @@ use anyhow::{Result, ensure};
 use buffer::Buffer;
 use crossterm::{
     cursor::Show,
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    },
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -33,7 +36,12 @@ struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), Show, LeaveAlternateScreen);
+        let _ = execute!(
+            io::stdout(),
+            Show,
+            DisableMouseCapture,
+            LeaveAlternateScreen
+        );
     }
 }
 struct Refresh {
@@ -77,10 +85,10 @@ pub fn run(mut app: Application) -> Result<()> {
     let mut detaching = false;
     enable_raw_mode()?;
     let _restore = Restore;
-    execute!(io::stdout(), EnterAlternateScreen)?;
+    execute!(io::stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let mut s = State::default();
-    s.output.append("Ctrl+P opens every command. Ctrl+G preview · palette → apply · Ctrl+C confirms shutdown in two presses. Ctrl+Q confirms detach in two presses.\n");
+    s.output.append("Ctrl+P opens every command. Ctrl+G git · Ctrl+U URLs · Ctrl+S resize · palette → apply · Ctrl+C confirms shutdown in two presses. Ctrl+Q confirms detach in two presses.\n");
     let (done_tx, done_rx) = mpsc::channel();
     let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
     let dropped = Arc::new(AtomicUsize::new(0));
@@ -135,6 +143,20 @@ pub fn run(mut app: Application) -> Result<()> {
                         app = next;
                     }
                     let preview = result.as_ref().ok().and_then(|r| r.preview.clone());
+                    if s.active.get(&id).is_some_and(|name| name == "git") {
+                        let text = match &result {
+                            Ok(response) => {
+                                format!("SUCCESS / REVIEW\n{}", dialogs::overview(&response.text))
+                            }
+                            Err(error) => {
+                                s.git_pending = None;
+                                format!("ERROR\n{error}")
+                            }
+                        };
+                        s.git_output.replace(&text);
+                        s.git_output.top = 0;
+                        s.git_output.follow = false;
+                    }
                     s.finish(id, revision, preview);
                     if revision == s.revision {
                         s.revision += 1;
@@ -153,7 +175,7 @@ pub fn run(mut app: Application) -> Result<()> {
                         Ok(next) => {
                             app = next;
                             s.preview = None;
-                            s.output.append("Variant selected for review; Ctrl+G previews before palette → apply.\n");
+                            s.output.append("Variant selected for review; choose preview from the palette before palette → apply.\n");
                         }
                         Err(e) => s.output.append(&format!("{e}\n")),
                     }
@@ -312,8 +334,13 @@ pub fn run(mut app: Application) -> Result<()> {
             if !event::poll(Duration::from_millis(30))? {
                 continue;
             }
-            let Event::Key(key) = event::read()? else {
-                continue;
+            let key = match event::read()? {
+                Event::Key(key) => key,
+                Event::Mouse(mouse) => {
+                    input::mouse(mouse, &mut s);
+                    continue;
+                }
+                _ => continue,
             };
             if key.kind != KeyEventKind::Press {
                 continue;
@@ -350,6 +377,14 @@ pub fn run(mut app: Application) -> Result<()> {
                 Command::Logs { repo } => Some(repo.clone()),
                 _ => None,
             };
+            if let Command::Git { action, group, .. } = &command {
+                s.git_output.replace(&format!(
+                    "RUNNING · {action} · {group}\nWaiting for application result…"
+                ));
+                s.git_output.top = 0;
+                s.git_output.follow = false;
+                s.modal = Modal::GitResult;
+            }
             let id = s.begin(&command);
             let revision = s.revision;
             let next = app.clone();
