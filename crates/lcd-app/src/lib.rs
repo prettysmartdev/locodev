@@ -6,7 +6,9 @@ mod adapters;
 mod commands;
 mod context;
 mod git;
-pub use git::{GitEdit, GitFile, GitHost, Group as GitGroup};
+pub use git::{
+    GitEdit, GitFile, GitFileAction, GitHost, GitWorkingFile, GitWorktree, Group as GitGroup,
+};
 mod view;
 pub use adapters::{System, await_start};
 use anyhow::{Context, Result, ensure};
@@ -34,6 +36,15 @@ pub trait ProcessAdapter: Send + Sync {
         _id: i64,
     ) -> Result<Box<dyn GitWorkerHandle>> {
         anyhow::bail!("finite worker unavailable")
+    }
+    fn launch_git_files(
+        &self,
+        _context: &EnvironmentContext,
+        _repo: &str,
+        _input: &str,
+        _operation: i64,
+    ) -> Result<Box<dyn GitWorkerHandle>> {
+        anyhow::bail!("Git file worker unavailable")
     }
     fn launch_git(
         &self,
@@ -281,7 +292,9 @@ impl Application {
             }
         });
         let asynchronous = matches!(&command, Command::Git { action, .. } if ["commit", "push", "pr", "links"].contains(&action.as_str()));
-        let mut outcome = if asynchronous {
+        let file_action =
+            matches!(&command, Command::Git { action, .. } if action == "file-action");
+        let mut outcome = if asynchronous || file_action {
             Outcome::Uncertain
         } else if result.is_ok() {
             Outcome::Completed
@@ -299,10 +312,12 @@ impl Application {
             Outcome::Failed
         };
         if let (Some(db), Some(id)) = (&mut store, operation) {
-            if matches!(
-                command,
-                Command::Up | Command::Pull | Command::Test | Command::Doctor | Command::Probe
-            ) && let Ok(snapshot) = db.snapshot(&engine.key)
+            if (file_action
+                || matches!(
+                    command,
+                    Command::Up | Command::Pull | Command::Test | Command::Doctor | Command::Probe
+                ))
+                && let Ok(snapshot) = db.snapshot(&engine.key)
                 && let Some(saved) = snapshot.operations.iter().find(|o| o.id == id)
                 && saved.outcome != Outcome::Uncertain
             {

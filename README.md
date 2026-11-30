@@ -64,6 +64,26 @@ Tab/Shift+Tab changes repositories in the form; the header names the repository
 being edited and the included repositories. Esc leaves a field while preserving
 its draft. Ctrl+S on the form validates and saves the selection for review.
 
+**Working files** is available before creating a new change, when opening a
+change for review/commit/push/PR/link updates, and with **F** from forms, reviews,
+confirmations, and results. Tab/Shift+Tab selects a repository. The list shows
+untracked files and separate index/working-copy status for tracked files.
+Space selects files; Ctrl+A selects all actionable files in that repository;
+Enter opens **Add / stage**, **Unstage**, **Commit on current branch**, **Stash**,
+and **Discard**. An empty selection uses the highlighted file. Each action shows
+its exact paths and current branch and requires Ctrl+Y; Esc cancels.
+
+Before a new change, cleanup commits stay on the **current branch**. Ctrl+N
+continues with remaining files as-is; creating the draft does not switch branches.
+Stashes include selected tracked/untracked files and preserve their staged state;
+the result shows the stash ID and restoration command. Discard permanently
+restores selected tracked files/index entries to HEAD and deletes selected new
+files. Unrelated files and staging are preserved. File changes invalidate prior
+reviews: save and review an unfinished change again before committing it.
+Already committed groups keep their original commit IDs; prepare a new change
+to submit newer commits. See [Git file actions](aspec/coordinated-git.md#working-files)
+for CLI use and recovery.
+
 Commit, push, PR creation, and link updates show a review, then a separate
 confirmation listing the affected repositories and destinations. Enter continues
 to confirmation; **Ctrl+Y confirms**, and Esc returns to review. Repeated Enter

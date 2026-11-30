@@ -3,7 +3,9 @@ use crate::*;
 pub use lcd_engine::gh::GitHost;
 use lcd_engine::git::{Repository, review, selected_tree};
 pub use lcd_store::groups::{Group, Repo};
+mod files;
 mod policy;
+pub use files::{File as GitWorkingFile, GitFileAction, GitWorktree};
 mod presentation;
 pub use presentation::{GitEdit, GitFile};
 mod submission;
@@ -101,6 +103,21 @@ impl Application {
         input: &str,
         operation: Option<i64>,
     ) -> Result<String> {
+        if action == "files" {
+            return Ok(toml::to_string_pretty(&self.git_worktree(id)?)?);
+        }
+        if action == "file-action" {
+            ensure!(
+                input.len() <= lcd_store::groups::MAX_DOCUMENT,
+                "file request exceeds 1 MiB"
+            );
+            let request: GitFileAction = toml::from_str(input)?;
+            return self.execute_file_action(
+                id,
+                &request,
+                operation.context("file actions require a durable operation")?,
+            );
+        }
         ensure!(
             !id.is_empty()
                 && id.len() <= 128

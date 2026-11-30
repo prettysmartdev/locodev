@@ -8,6 +8,7 @@ license.workspace = true
 anyhow.workspace = true
 sha2 = "0.10"
 toml.workspace = true
+serde.workspace = true
 lcd-profile = { path = "../lcd-profile" }
 lcd-plan = { path = "../lcd-plan" }
 lcd-engine = { path = "../lcd-engine" }

@@ -63,9 +63,12 @@ impl Application {
             .into_iter()
             .map(|path| {
                 let (note, selectable) = if untracked.contains(&path) {
-                    ("untracked — stage in Git first", false)
+                    ("untracked — add in Working files first", false)
                 } else if staged.contains(&path) && unstaged.contains(&path) {
-                    ("partially staged — reconcile in Git first", false)
+                    (
+                        "partially staged — stage or unstage in Working files",
+                        false,
+                    )
                 } else if staged.contains(&path) {
                     ("staged", true)
                 } else {

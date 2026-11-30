@@ -1,17 +1,21 @@
+mod files;
 mod modal;
+pub use files::open_result;
 mod progress;
 mod render;
 mod summary;
 use super::{Application, Command, Finished, Modal, State, drafts::Drafts, text_editor::Editor};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use lcd_app::{GitEdit, GitFile, GitGroup};
+use lcd_app::{GitEdit, GitGroup};
 pub use progress::{ProgressView, status};
 pub use render::draw;
 pub use render::draw_result;
 
 use std::{sync::mpsc, thread};
 
+#[derive(Clone)]
 pub enum Screen {
+    Files(Box<files::Manager>),
     Loading,
     Groups {
         action: String,
@@ -20,11 +24,6 @@ pub enum Screen {
     },
     Repos {
         names: Vec<String>,
-        index: usize,
-    },
-    Inspect {
-        repo: String,
-        files: Vec<GitFile>,
         index: usize,
     },
     New(Editor),
@@ -164,6 +163,40 @@ pub fn handle(
     drafts: &Drafts,
 ) -> Option<Command> {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+    if let Screen::Files(manager) = screen {
+        return files::handle(key, *manager, s, app, tx);
+    }
+    if key.code == KeyCode::Char('f') && !ctrl {
+        let names = match &screen {
+            Screen::Review { group, .. } | Screen::Confirm { group, .. } => {
+                Some(group.repos.iter().map(|r| r.repo.clone()).collect())
+            }
+            Screen::Edit(form) if form.field.is_none() => Some(
+                form.data
+                    .group
+                    .repos
+                    .iter()
+                    .map(|r| r.repo.clone())
+                    .collect(),
+            ),
+            _ => None,
+        };
+        if let Some(names) = names {
+            let back = match screen {
+                Screen::Confirm {
+                    id, group, action, ..
+                } => Screen::Review {
+                    id,
+                    group,
+                    action,
+                    top: 0,
+                },
+                other => other,
+            };
+            files::open(names, back, s, app, tx);
+            return None;
+        }
+    }
     if key.code == KeyCode::Esc && !matches!(&screen,Screen::Edit(f) if f.field.is_some()) {
         s.git_epoch += 1;
         s.modal = match screen {
@@ -184,6 +217,7 @@ pub fn handle(
     }
     let mut command = None;
     match &mut screen {
+        Screen::Files(_) => unreachable!(),
         Screen::Loading => {}
         Screen::Error { top, .. } => match key.code {
             KeyCode::Up => *top = top.saturating_sub(1),
@@ -194,7 +228,16 @@ pub fn handle(
         },
         Screen::New(editor) => {
             if key.code == KeyCode::Enter && !editor.text.trim().is_empty() {
-                command = Some(app.new_git_group(editor.text.trim().into()));
+                match app.git_repositories() {
+                    Ok(names) => files::open(names, Screen::New(editor.clone()), s, app, tx),
+                    Err(error) => {
+                        s.modal = Modal::Git(Box::new(Screen::Error {
+                            message: format!("{error:#}"),
+                            top: 0,
+                        }))
+                    }
+                }
+                return None;
             } else {
                 editor.key(key, false);
             }
@@ -205,19 +248,19 @@ pub fn handle(
                 && let Some(repo) = names.get(*index)
             {
                 let repo = repo.clone();
-                s.git_scope = format!("Repository: {repo} · read only");
-                let app = app.clone();
-                load(s, tx, move || {
-                    Ok(Screen::Inspect {
-                        files: app.git_files(&repo)?,
-                        repo,
-                        index: 0,
-                    })
-                });
+                files::open(
+                    vec![repo],
+                    Screen::Repos {
+                        names: names.clone(),
+                        index: *index,
+                    },
+                    s,
+                    app,
+                    tx,
+                );
                 return None;
             }
         }
-        Screen::Inspect { files, index, .. } => navigate(key, index, files.len()),
         Screen::Groups {
             action,
             groups,
@@ -235,14 +278,7 @@ pub fn handle(
                 } else {
                     let action = action.clone();
                     let app = app.clone();
-                    load(s, tx, move || {
-                        Ok(Screen::Review {
-                            group: app.git_group(&id)?,
-                            id,
-                            action,
-                            top: 0,
-                        })
-                    });
+                    load(s, tx, move || files::review(&app, id, action));
                 }
                 return None;
             }
@@ -326,13 +362,11 @@ pub fn handle(
                             form.included[form.repo] = !form.included[form.repo];
                         } else if form.row < 7 {
                             form.field = Some(Editor::new(form.value().clone()));
-                        } else if let Some(file) = form.data.files[form.repo].get(form.row - 7)
-                            && file.selectable
-                        {
+                        } else if let Some(file) = form.data.files[form.repo].get(form.row - 7) {
                             let selected = &mut form.data.group.repos[form.repo].files;
                             if selected.contains(&file.path) {
                                 selected.retain(|p| p != &file.path);
-                            } else {
+                            } else if file.selectable {
                                 selected.push(file.path.clone());
                             }
                         }

@@ -27,3 +27,12 @@ Architecture remediation adds explicit desired-state transaction inputs to stora
 Finite actions and Git execute in detached workers with per-operation cancellation sockets and durable terminal outcomes. Git locks only reviewed group worktrees/common directories; groups bind to a configuration generation and legacy/changed generations fail closed. PR evidence contains state, head commit and a submission marker, so unrelated closed PRs cannot satisfy current work while lost responses to owned submissions remain reconcilable.
 
 TUI draft persistence uses a bounded coalescing worker, visible save state and flush-before-submit/detach. Model/storage do not render evidence or infer desired state from command names. Pure planning also represents named artifact builds, separately from runtime selection and presence requirements; application supervision executes them under provider leases before consumers.
+
+
+Working-file actions use `lcd-app/git/files` for generation/evidence checks,
+repository-scoped leases, and durable detached worker observation. Binary wiring
+passes the immutable source and reviewed request through stdin. `lcd-engine/git/files`
+observes/stages/unstages/commits/discards exact paths; `git/stash` builds standard
+stash trees containing only selected working and index changes. The TUI file
+manager is reused before draft creation and across review/commit flows; CLI
+exposes the same files/file-action contract.

@@ -155,3 +155,10 @@ pub(crate) fn body_file(body: &str) -> Result<tempfile::NamedTempFile> {
     file.write_all(body.as_bytes())?;
     Ok(file)
 }
+
+mod files;
+mod stash;
+pub use files::{WorkingFile, Worktree, apply_files, worktree};
+
+#[cfg(test)]
+mod files_tests;

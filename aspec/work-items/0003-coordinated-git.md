@@ -125,3 +125,22 @@ Uses 0001's shared commands and durable operation model, 0004's ownership/compat
 ## Documentation
 
 Document non-atomic group behavior, explicit recovery choices, draft PR defaults, data retention and how to resume. Mark only actually shipped commands as available.
+
+
+## Follow-up: explicit working-file actions
+
+Working-file preparation is now available through shared `git files` and
+`git file-action` commands and the TUI's Working files modal. New drafts and
+change review/commit flows expose per-repository tracked/untracked files, with
+explicit selected-file stage, unstage, current-branch commit, stash and discard.
+This supersedes the initial completion note requiring external preparation of
+untracked/partially staged files. Every mutation is confirmed and revalidated
+under repository/common-directory leases in an owned detached worker. Selected
+stash trees exclude unrelated staged entries; no cleanup is automatic.
+
+Evidence: engine/application regressions cover stale untracked content, partial
+staging, unusual literal paths, exact selected stash trees and restoration,
+unrelated index preservation, generation/lease rejection, and failed commit
+hooks. `scripts/git-files-smoke.py` exercises both frontends and a commit that
+survives observer loss. Existing group workers and their recorded commit IDs
+remain independent; newer commits after a group has started require a new group.

@@ -19,3 +19,12 @@ After building, `python3 scripts/lifecycle-smoke.py` checks generation changes, 
 On minimal cloud images, `make` uses `scripts/cargo`, which bootstraps rustup and the pinned toolchain if Cargo is absent. First use needs curl and package-manager network access; subsequent verification can run offline. `Dockerfile.dev` includes Python for the terminal fixtures. Persist the project image or invoke `make build` in the reusable environment's setup to prepare future sessions.
 
 Architecture regressions now live at their owning layers: lifecycle/build tests in `lcd-app/tests`, pure artifact planning in `lcd-plan`, explicit desired-state transactions in `lcd-store`, and real detached-worker loss/cancellation in `lcd/tests/operations.rs`. The TUI draft test holds a SQLite write lock while the input-side queue remains usable, then verifies flush of the latest text.
+
+
+`python3 scripts/git-files-smoke.py` exercises per-file CLI and TUI actions with
+two isolated repositories, current-branch cleanup before a new draft, stale
+untracked-content rejection, request replay, stash restoration, preservation of
+unrelated index entries, and a confirmed commit surviving observer loss while
+holding its mutation lease. Engine tests cover partial staging, literal unusual
+names, selected stash trees, deletion of selected new files/symlinks, and commit
+hook failures. No user repositories or remote services are touched.

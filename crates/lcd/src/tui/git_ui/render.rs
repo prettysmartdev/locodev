@@ -28,12 +28,13 @@ pub fn draw(
     poll_error: &str,
 ) {
     match screen {
+        Screen::Files(manager) => super::files::draw(frame, manager),
         Screen::Loading => {
             let area = Dialog {
                 title: "Loading Git",
-                subtitle: "Reading the latest repository state…",
+                subtitle: "Completing the Git request…",
                 scope: context,
-                actions: "Esc: back · loading continues in the background",
+                actions: "Esc: back · work continues in the background",
                 size: (72, 13),
             }
             .draw(frame);
@@ -57,7 +58,7 @@ pub fn draw(
             scroll_text(frame, area, message, top);
         }
         Screen::New(editor) => {
-            let area = Dialog { title: "New change", subtitle: "Name the shared branch. Next, choose repositories and files.", scope: context, actions: "Enter: create draft · Esc: back\nBranches are created only when you confirm a commit.", size: (80, 15) }.draw(frame);
+            let area = Dialog { title: "New change", subtitle: "Name the new branch. Next, review existing working files.", scope: context, actions: "Enter: working files · Esc: back\nBranches are created only when you confirm a commit.", size: (80, 15) }.draw(frame);
             frame.render_widget(
                 Paragraph::new("Shared branch name"),
                 Rect {
@@ -79,11 +80,11 @@ pub fn draw(
             let context = names
                 .get(*index)
                 .map_or("No repositories available".into(), |r| {
-                    format!("Repository: {r} · read only")
+                    format!("Repository: {r} · working files")
                 });
             let area = Dialog {
                 title: "Inspect files",
-                subtitle: "Choose a repository to see its changed files.",
+                subtitle: "Choose a repository to inspect and manage its files.",
                 scope: &context,
                 actions: "↑/↓: repository · Enter: inspect · Esc: back",
                 size: (76, 22),
@@ -95,26 +96,6 @@ pub fn draw(
                 names.clone(),
                 *index,
                 "No repositories in this profile variant.",
-            );
-        }
-        Screen::Inspect { repo, files, index } => {
-            let area = Dialog {
-                title: "Changed files",
-                subtitle: "Review working-tree changes. No files will be modified.",
-                scope: &format!("Repository: {repo} · {} changed files", files.len()),
-                actions: "↑/↓: file · Home/End: first/last · Esc: Git actions",
-                size: (100, 30),
-            }
-            .draw(frame);
-            list(
-                frame,
-                area,
-                files
-                    .iter()
-                    .map(|f| format!("{}\n  {}", f.path, f.note))
-                    .collect(),
-                *index,
-                "Working tree clean. No changed files.",
             );
         }
         Screen::Groups {
@@ -148,9 +129,9 @@ pub fn draw(
             group, action, top, ..
         } => {
             let actions = if action == "show" {
-                "↑/↓ PgUp/PgDn: scroll · Esc: Git actions\nProgress refreshes automatically."
+                "F: working files · ↑/↓: scroll · Esc: Git actions\nProgress refreshes automatically."
             } else {
-                "↑/↓ PgUp/PgDn: scroll · Enter: continue · Esc: back\nYou will confirm before anything changes."
+                "F: working files · ↑/↓: scroll · Enter: continue · Esc: back\nYou will confirm before anything changes."
             };
             let area = Dialog {
                 title: &format!("Review · {}", action_label(action)),
@@ -169,7 +150,7 @@ pub fn draw(
         Screen::Confirm {
             group, action, top, ..
         } => {
-            let area = Dialog { title: &format!("Confirm · {}", action_label(action)), subtitle: consequence(action), scope: &scope(group), actions: "Ctrl+Y: confirm · Esc: return to review\n↑/↓ PgUp/PgDn: scroll destinations", size: (88, 24) }.draw(frame);
+            let area = Dialog { title: &format!("Confirm · {}", action_label(action)), subtitle: consequence(action), scope: &scope(group), actions: "Ctrl+Y: confirm · F: working files · Esc: review\n↑/↓ PgUp/PgDn: scroll destinations", size: (88, 24) }.draw(frame);
             let mut lines = vec![
                 format!("This affects {} repositories:", group.repos.len()),
                 String::new(),
@@ -223,7 +204,7 @@ fn draw_form(frame: &mut Frame, form: &mut Form, draft_status: &str) {
         "{}Choose files and author messages. Draft: {draft_status}.",
         form.notice
     );
-    let area = Dialog { title: "Edit change", subtitle: &subtitle, scope: &context, actions: "Tab/Shift+Tab: repo · ↑/↓ Enter: edit or toggle\nCtrl+S: save for review · Esc: Git actions", size: (104, 34) }.draw(frame);
+    let area = Dialog { title: "Edit change", subtitle: &subtitle, scope: &context, actions: "Tab/Shift+Tab: repo · ↑/↓ Enter: edit or toggle\nF: working files · Ctrl+S: save for review · Esc: Git actions", size: (104, 34) }.draw(frame);
     let mut items = vec![format!(
         "[{}] Include {}",
         if form.included[form.repo] { "x" } else { " " },
@@ -268,7 +249,7 @@ fn draw_form(frame: &mut Frame, form: &mut Form, draft_status: &str) {
     }));
     list(frame, area, items, form.row, "No files available.");
 }
-fn list(frame: &mut Frame, area: Rect, items: Vec<String>, index: usize, empty: &str) {
+pub(super) fn list(frame: &mut Frame, area: Rect, items: Vec<String>, index: usize, empty: &str) {
     if items.is_empty() {
         frame.render_widget(Paragraph::new(empty).wrap(Wrap { trim: false }), area);
         return;
@@ -296,7 +277,7 @@ fn list(frame: &mut Frame, area: Rect, items: Vec<String>, index: usize, empty: 
         &mut selected,
     );
 }
-fn draw_editor(frame: &mut Frame, editor: &mut Editor, area: Rect) {
+pub(super) fn draw_editor(frame: &mut Frame, editor: &mut Editor, area: Rect) {
     editor.width = area.width.saturating_sub(1).max(2) as usize;
     let rows = editor.rows();
     let (row, col) = editor.position(&rows);
@@ -344,7 +325,7 @@ pub fn draw_result(frame: &mut Frame, s: &mut State) {
         title: &title,
         subtitle: &subtitle,
         scope: &s.git_scope,
-        actions: if s.git_editable { "↑/↓ PgUp/PgDn: scroll · Home/End: start/live\nE: edit change · Esc: Git actions" } else { "↑/↓ PgUp/PgDn: scroll · Home/End: start/live\nEsc: Git actions · finished work is retained" },
+        actions: if s.git_editable { "↑/↓ PgUp/PgDn: scroll · Home/End: start/live\nF: working files · E: edit change · Esc: Git actions" } else { "↑/↓ PgUp/PgDn: scroll · Home/End: start/live\nF: working files · Esc: Git actions" },
         size: (104, 32),
     }
     .draw(frame);
@@ -356,7 +337,7 @@ pub fn draw_result(frame: &mut Frame, s: &mut State) {
     scroll_text(frame, area, &s.git_result_text, &mut top);
     s.git_output.top = top as usize;
 }
-fn scroll_text(frame: &mut Frame, area: Rect, text: &str, top: &mut u16) {
+pub(super) fn scroll_text(frame: &mut Frame, area: Rect, text: &str, top: &mut u16) {
     let mut editor = Editor::new(crate::safe_text(text));
     editor.width = area.width.max(2) as usize;
     let rows = editor.rows();
