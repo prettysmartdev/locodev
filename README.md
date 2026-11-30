@@ -51,8 +51,11 @@ locodev is an initial working bootstrap. Service commands must stay in the foreg
 
 Ctrl+S swaps the large pane between Live logs and Operation output and focuses it.
 Mouse-wheel scrolling targets the pane under the pointer; F6 and PgUp/PgDn also
-navigate panes. Ctrl+G (or **git** in the Ctrl+P palette) opens Git operations:
-inspect, prepare, show, edit/review, commit, push, draft PRs, and links. Git results
+navigate panes. Ctrl+G (or **git** in the Ctrl+P palette) opens a large, centered
+Git modal with rounded action cards. Each card has a short title and subtitle; use all four arrow keys to move through the grid, Enter to
+choose, and Esc to close. Narrow terminals use one column, and shorter terminals
+scroll the cards to keep the selection visible. Actions include inspect, new
+change, review, edit, commit, push, draft PRs, and links. Git results
 have a full-screen, color-coded, scrollable view (respects `NO_COLOR`). Commit,
 push, PR and link actions show the group for review before Enter executes the
 selected change; Esc cancels. Changes are selected by branch, with IDs and revisions handled internally. Repository/file checkboxes and dedicated text fields replace document editing. Multiline editors wrap at words and support all four arrow keys across wrapped lines; Esc returns to the form, and Ctrl+S on the form saves for review.

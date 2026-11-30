@@ -2,6 +2,7 @@ mod buffer;
 mod chrome;
 mod dialogs;
 mod drafts;
+mod git_menu;
 mod input;
 mod palette;
 #[cfg(test)]

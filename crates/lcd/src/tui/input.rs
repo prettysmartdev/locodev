@@ -16,15 +16,18 @@ pub(super) fn handle(
         match modal {
             Modal::GitMenu(index) => match key.code {
                 KeyCode::Esc => {}
-                KeyCode::Up => s.modal = Modal::GitMenu(index.saturating_sub(1)),
-                KeyCode::Down => {
-                    s.modal = Modal::GitMenu((index + 1).min(super::dialogs::GIT.len() - 1))
-                }
                 KeyCode::Enter => {
-                    let (name, _) = super::dialogs::GIT[index];
-                    super::git_ui::choose(name, s, app, done_tx);
+                    // Keep the menu open if an active operation prevents choosing.
+                    s.modal = Modal::GitMenu(index);
+                    super::git_ui::choose(super::git_menu::ACTIONS[index].0, s, app, done_tx);
                 }
-                _ => s.modal = Modal::GitMenu(index),
+                _ => {
+                    s.modal = Modal::GitMenu(super::git_menu::navigate(
+                        index,
+                        key.code,
+                        s.git_menu_columns,
+                    ));
+                }
             },
             Modal::Urls(index) => {
                 let urls = super::dialogs::urls(s);

@@ -6,38 +6,6 @@ use ratatui::{
     widgets::{Block, Clear, List, ListItem, ListState, Paragraph},
 };
 
-pub const GIT: &[(&str, &str)] = &[
-    (
-        "inspect",
-        "Inspect changed files in a selected repository (read only)",
-    ),
-    (
-        "prepare",
-        "New change — choose a branch, repositories and files",
-    ),
-    (
-        "show",
-        "Review change — files, destinations and per-repository progress",
-    ),
-    (
-        "edit",
-        "Edit change — file checkboxes and commit / PR forms",
-    ),
-    ("commit", "Review and commit selected files"),
-    (
-        "push",
-        "Review change, then push reviewed commits; partial successes are retained",
-    ),
-    (
-        "pr",
-        "Review change, then create draft PRs in dependency order",
-    ),
-    (
-        "links",
-        "Review change, then refresh sibling links in PR bodies",
-    ),
-];
-
 pub fn urls(s: &State) -> Vec<(String, String, String)> {
     s.view
         .iter()
@@ -60,13 +28,6 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     let area = frame.area();
     frame.render_widget(Clear, area);
     let (title, items, selected) = match &s.modal {
-        Modal::GitMenu(index) => (
-            "Git operations · ↑/↓ select · Enter choose · Esc close",
-            GIT.iter()
-                .map(|(_, help)| ListItem::new(*help))
-                .collect::<Vec<_>>(),
-            *index,
-        ),
         Modal::Urls(index) => {
             let urls = urls(s);
             let items = if urls.is_empty() {
