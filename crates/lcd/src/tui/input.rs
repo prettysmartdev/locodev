@@ -55,24 +55,30 @@ pub(super) fn handle(
                     KeyCode::Esc => {
                         s.modal = Modal::GitMenu(0);
                     }
-                    KeyCode::Char('e') if !s.busy() => {
+                    KeyCode::Char('e') if !s.busy() && s.git_editable => {
                         if let Some(id) = s.git_selected.clone() {
                             super::git_ui::edit(s, app, done_tx, id);
                         }
                     }
-                    KeyCode::Up => s.git_output.scroll(-1),
-                    KeyCode::Down => s.git_output.scroll(1),
-                    KeyCode::PageUp => s.git_output.scroll(-10),
-                    KeyCode::PageDown => s.git_output.scroll(10),
+                    KeyCode::Up => {
+                        s.git_output.follow = false;
+                        s.git_output.top = s.git_output.top.saturating_sub(1);
+                    }
+                    KeyCode::Down => {
+                        s.git_output.follow = false;
+                        s.git_output.top = s.git_output.top.saturating_add(1);
+                    }
+                    KeyCode::PageUp => {
+                        s.git_output.follow = false;
+                        s.git_output.top = s.git_output.top.saturating_sub(10);
+                    }
+                    KeyCode::PageDown => {
+                        s.git_output.follow = false;
+                        s.git_output.top = s.git_output.top.saturating_add(10);
+                    }
                     KeyCode::Home => {
                         s.git_output.top = 0;
                         s.git_output.follow = false;
-                    }
-                    KeyCode::Left => {
-                        s.git_output.horizontal = s.git_output.horizontal.saturating_sub(8)
-                    }
-                    KeyCode::Right => {
-                        s.git_output.horizontal = s.git_output.horizontal.saturating_add(8)
                     }
                     KeyCode::End => s.git_output.follow = true,
                     _ => {}
@@ -339,7 +345,8 @@ pub(super) fn mouse(event: crossterm::event::MouseEvent, s: &mut State) {
         _ => return,
     };
     if matches!(s.modal, Modal::GitResult) {
-        s.git_output.scroll(delta);
+        s.git_output.follow = false;
+        s.git_output.top = s.git_output.top.saturating_add_signed(delta);
         return;
     }
     if !matches!(s.modal, Modal::None) {

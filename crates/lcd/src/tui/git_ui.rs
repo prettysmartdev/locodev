@@ -1,8 +1,13 @@
+mod modal;
+mod progress;
 mod render;
+mod summary;
 use super::{Application, Command, Finished, Modal, State, drafts::Drafts, text_editor::Editor};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use lcd_app::{GitEdit, GitFile, GitGroup};
-pub use render::{draw, summary};
+pub use progress::{ProgressView, status};
+pub use render::draw;
+pub use render::draw_result;
 
 use std::{sync::mpsc, thread};
 
@@ -30,7 +35,16 @@ pub enum Screen {
         action: String,
         top: u16,
     },
-    Error(String),
+    Confirm {
+        id: String,
+        group: GitGroup,
+        action: String,
+        top: u16,
+    },
+    Error {
+        message: String,
+        top: u16,
+    },
 }
 #[derive(Clone)]
 pub struct Form {
@@ -83,12 +97,16 @@ pub fn load(
         return;
     }
     s.git_epoch += 1;
+    s.git_poll_error.clear();
     let epoch = s.git_epoch;
     s.active.insert(0, "Loading Git".into());
     s.modal = Modal::Git(Box::new(Screen::Loading));
     let tx = tx.clone();
     thread::spawn(move || {
-        let result = work().unwrap_or_else(|e| Screen::Error(format!("{e:#}")));
+        let result = work().unwrap_or_else(|e| Screen::Error {
+            message: format!("{e:#}"),
+            top: 0,
+        });
         let _ = tx.send(Finished::Git {
             epoch,
             screen: Box::new(result),
@@ -105,16 +123,25 @@ pub fn choose(action: &str, s: &mut State, app: &Application, tx: &mpsc::Sender<
     if s.busy() {
         return;
     }
+    let names = match app.git_repositories() {
+        Ok(names) => names,
+        Err(error) => {
+            s.git_scope = "Profile repositories unavailable".into();
+            s.modal = Modal::Git(Box::new(Screen::Error {
+                message: format!("{error:#}"),
+                top: 0,
+            }));
+            return;
+        }
+    };
+    s.git_scope = format!(
+        "Profile repositories ({}): {}",
+        names.len(),
+        names.join(", ")
+    );
     if action == "prepare" {
         s.modal = Modal::Git(Box::new(Screen::New(Editor::new(String::new()))));
     } else if action == "inspect" {
-        let names = s
-            .view
-            .iter()
-            .flat_map(|v| &v.repos)
-            .filter(|r| r.variant.is_some())
-            .map(|r| r.name.clone())
-            .collect();
         s.modal = Modal::Git(Box::new(Screen::Repos { names, index: 0 }));
     } else {
         let action = action.to_string();
@@ -139,12 +166,32 @@ pub fn handle(
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     if key.code == KeyCode::Esc && !matches!(&screen,Screen::Edit(f) if f.field.is_some()) {
         s.git_epoch += 1;
-        s.modal = Modal::GitMenu(0);
+        s.modal = match screen {
+            Screen::Confirm {
+                id,
+                group,
+                action,
+                top,
+            } => Modal::Git(Box::new(Screen::Review {
+                id,
+                group,
+                action,
+                top,
+            })),
+            _ => Modal::GitMenu(0),
+        };
         return None;
     }
     let mut command = None;
     match &mut screen {
-        Screen::Loading | Screen::Error(_) => {}
+        Screen::Loading => {}
+        Screen::Error { top, .. } => match key.code {
+            KeyCode::Up => *top = top.saturating_sub(1),
+            KeyCode::Down => *top = top.saturating_add(1),
+            KeyCode::PageUp => *top = top.saturating_sub(10),
+            KeyCode::PageDown => *top = top.saturating_add(10),
+            _ => {}
+        },
         Screen::New(editor) => {
             if key.code == KeyCode::Enter && !editor.text.trim().is_empty() {
                 command = Some(app.new_git_group(editor.text.trim().into()));
@@ -158,6 +205,7 @@ pub fn handle(
                 && let Some(repo) = names.get(*index)
             {
                 let repo = repo.clone();
+                s.git_scope = format!("Repository: {repo} · read only");
                 let app = app.clone();
                 load(s, tx, move || {
                     Ok(Screen::Inspect {
@@ -181,6 +229,7 @@ pub fn handle(
             {
                 let id = id.clone();
                 s.git_selected = Some(id.clone());
+                s.git_scope = scope(&groups[*index].1);
                 if action == "edit" {
                     edit(s, app, tx, id);
                 } else {
@@ -209,14 +258,37 @@ pub fn handle(
             KeyCode::PageUp => *top = top.saturating_sub(10),
             KeyCode::PageDown => *top = top.saturating_add(10),
             KeyCode::Enter if action != "show" => {
+                s.modal = Modal::Git(Box::new(Screen::Confirm {
+                    id: id.clone(),
+                    group: group.clone(),
+                    action: action.clone(),
+                    top: 0,
+                }));
+                return None;
+            }
+            _ => {}
+        },
+        Screen::Confirm {
+            id,
+            group,
+            action,
+            top,
+        } => {
+            match key.code {
+                KeyCode::Up => *top = top.saturating_sub(1),
+                KeyCode::Down => *top = top.saturating_add(1),
+                KeyCode::PageUp => *top = top.saturating_sub(10),
+                KeyCode::PageDown => *top = top.saturating_add(10),
+                _ => {}
+            }
+            if ctrl && key.code == KeyCode::Char('y') {
                 command = Some(Command::Git {
                     action: action.clone(),
                     group: id.clone(),
                     input: group.revision.to_string(),
-                })
+                });
             }
-            _ => {}
-        },
+        }
         Screen::Edit(form) => {
             if let Some(mut editor) = form.field.take() {
                 if key.code != KeyCode::Esc
@@ -280,6 +352,7 @@ pub fn handle(
                                 input,
                             });
                             s.git_selected = Some(form.data.id.clone());
+                            s.git_scope = form_scope(form);
                         }
                     }
                     _ => {}
@@ -302,3 +375,60 @@ fn navigate(key: KeyEvent, index: &mut usize, len: usize) {
         _ => {}
     }
 }
+
+pub fn scope(group: &GitGroup) -> String {
+    format!(
+        "Repositories ({}): {}",
+        group.repos.len(),
+        group
+            .repos
+            .iter()
+            .map(|r| r.repo.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+fn form_scope(form: &Form) -> String {
+    let names = form
+        .data
+        .group
+        .repos
+        .iter()
+        .zip(&form.included)
+        .filter(|(_, included)| **included)
+        .map(|(r, _)| r.repo.as_str())
+        .collect::<Vec<_>>();
+    format!(
+        "Included ({}): {}",
+        names.len(),
+        if names.is_empty() {
+            "None".into()
+        } else {
+            names.join(", ")
+        }
+    )
+}
+fn action_label(action: &str) -> &str {
+    match action {
+        "prepare" => "New change",
+        "save" => "Save change",
+        "commit" => "Commit",
+        "push" => "Push",
+        "pr" => "Create PRs",
+        "links" => "Update links",
+        "edit" => "Edit change",
+        _ => "Review change",
+    }
+}
+fn consequence(action: &str) -> &str {
+    match action {
+        "commit" => "Create branches and commit the reviewed files locally.",
+        "push" => "Upload reviewed commits to each repository's remote.",
+        "pr" => "Open draft pull requests on the selected base branches.",
+        "links" => "Update related PR links in existing pull request bodies.",
+        _ => "Review files, destinations and repository progress.",
+    }
+}
+
+#[cfg(test)]
+mod tests;

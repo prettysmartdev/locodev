@@ -24,7 +24,7 @@ Closing or crashing the CLI/TUI leaves the separate supervisor, services and acc
 
 [Guide contents](README.md) · [Previous: 3. Run your daily workflow](03-daily-workflow.md) · [Next: 5. Rebuild and reload services](05-reload.md)
 
-Ctrl+S swaps the large pane between Live logs and Operation output. Scroll either pane with the mouse wheel. Ctrl+G opens the Git operations menu with readable summaries, color-coded results, and review before commit/push/PR/link effects. Ctrl+O opens the current profile variant’s named URLs; arrows select and Enter opens the browser. In the Git editor, Ctrl+S still saves for review.
+Ctrl+S swaps the large pane between Live logs and Operation output. Scroll either pane with the mouse wheel. Ctrl+G opens the Git card menu. Every subsequent step uses a rounded modal with a title, short explanation, repository scope, and footer controls. Commit/push/PR/link actions use Enter to continue from review to a separate confirmation, then Ctrl+Y to execute; Esc returns to review. Result and read-only review modals refresh repository progress automatically, including partial failures. Closing them does not stop background work. Ctrl+O opens the current profile variant’s named URLs; arrows select and Enter opens the browser. In the Git editor, Ctrl+S still saves for review.
 
 Ctrl+U opens start confirmation (Enter starts, Esc cancels). A second Ctrl+C exits after successful shutdown and draft saving; errors keep the TUI open for inspection and retry.
 
