@@ -49,7 +49,10 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
     let busy = s.busy();
     match &mut s.modal {
         Modal::None => {}
-        Modal::GitMenu(_) | Modal::Urls(_) | Modal::GitResult => super::dialogs::draw(frame, s),
+        Modal::GitMenu(index) => {
+            s.git_menu_columns = super::git_menu::draw(frame, *index);
+        }
+        Modal::Urls(_) | Modal::GitResult => super::dialogs::draw(frame, s),
         Modal::Palette { index, query } => {
             let rect = chrome::centered(area, 64, 18);
             frame.render_widget(Clear, rect);

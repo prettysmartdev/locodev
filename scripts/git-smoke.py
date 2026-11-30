@@ -56,7 +56,7 @@ command={{argv=["true"]}}
     def choose(terminal, index):
         terminal.send(b"\x07")
         terminal.expect(b"Git operations")
-        terminal.send(b"\x1b[B" * index + b"\r")
+        terminal.send(b"\x1b[B" * (index // 2) + b"\x1b[C" * (index % 2) + b"\r")
 
     def wait_for(terminal, predicate):
         deadline = time.monotonic() + 12
