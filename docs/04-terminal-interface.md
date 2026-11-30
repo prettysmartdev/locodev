@@ -36,6 +36,9 @@ review. F also opens it from Git forms, reviews, confirmations and results.
 Tab/Shift+Tab switches repositories; Space selects files, Ctrl+A selects all
 in the current repo, and Enter chooses stage, unstage, current-branch commit,
 stash, or discard. Every action requires a path-scoped Ctrl+Y confirmation.
+File actions use a compact rounded picker with short descriptions; message
+editors and file lists have more room. Confirmations name the action and keep
+the repository, current branch, selected-file count, and controls visible.
 Ctrl+N continues the workflow with remaining files as-is. Commit messages use
 Ctrl+S to continue to confirmation. R refreshes file evidence. See
 [working files](../aspec/coordinated-git.md#working-files) for semantics and CLI use.

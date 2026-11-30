@@ -4,12 +4,28 @@ use super::*;
 use lcd_app::{GitFileAction, GitWorktree};
 pub use render::draw;
 use std::collections::BTreeSet;
-const ACTIONS: &[(&str, &str)] = &[
-    ("stage", "Add / stage"),
-    ("unstage", "Unstage"),
-    ("commit", "Commit on current branch"),
-    ("stash", "Stash selected files"),
-    ("discard", "Discard selected changes"),
+const ACTIONS: &[(&str, &str, &str)] = &[
+    (
+        "stage",
+        "Add / stage",
+        "Add whole files to the next commit.",
+    ),
+    (
+        "unstage",
+        "Unstage",
+        "Keep working copies; remove them from staging.",
+    ),
+    (
+        "commit",
+        "Commit",
+        "Commit whole files on the current branch.",
+    ),
+    (
+        "stash",
+        "Stash",
+        "Save selected changes for later and clear them.",
+    ),
+    ("discard", "Discard", "Permanently remove selected changes."),
 ];
 #[derive(Clone)]
 pub struct Manager {
@@ -168,7 +184,11 @@ pub fn handle(
                 let repo = manager.names[manager.repo].clone();
                 let app = app.clone();
                 s.git_scope = format!(
-                    "{} · {repo} · {} selected files",
+                    "Repository: {repo} · Current branch: {}\n{} · {} selected files",
+                    manager
+                        .tree
+                        .as_ref()
+                        .map_or("unavailable", |tree| &tree.branch),
                     input.action,
                     input.files.len()
                 );

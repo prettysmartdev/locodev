@@ -22,49 +22,61 @@ fn explanation(action: &str) -> &'static str {
 pub fn draw(frame: &mut Frame, manager: &mut Manager) {
     let tree = manager.tree.as_ref();
     let scope = format!(
-        "Repository: {} ({}/{}) · Current branch: {}",
+        "Repository: {} ({}/{}) · Current branch: {}\nSelected files: {}",
         manager
             .names
             .get(manager.repo)
             .map_or("none", String::as_str),
         manager.repo + 1,
         manager.names.len(),
-        tree.map_or("unavailable", |t| &t.branch)
+        tree.map_or("unavailable", |t| &t.branch),
+        manager.selected.len()
     );
     let is_new = matches!(*manager.back, Screen::New(_));
-    let (title, subtitle, actions) = match &manager.mode {
+    let (title, subtitle, actions, size) = match &manager.mode {
         Mode::List => (
             "Working files",
             if is_new {
-                "Handle existing changes before the new branch. Or keep them for the new change."
+                "Handle existing changes, or keep them for the new change."
             } else {
-                "Tracked and untracked changes in this repository. Choose files to manage."
+                "Choose tracked or untracked files to manage."
             },
             if is_new {
                 "Space: select · Enter: actions · Ctrl+A: all · Tab: repo\nCtrl+N: continue with files as-is · R: refresh · Esc: back"
             } else {
                 "Space: select · Enter: actions · Ctrl+A: all · Tab: repo\nCtrl+N / Esc: return to workflow · R: refresh"
             },
+            (104, 30),
         ),
         Mode::Actions(_) => (
             "File actions",
-            "Actions apply only to the selected files in the repository below.",
+            "Choose what to do with the selected files.",
             "↑/↓: action · Enter: choose · Esc: files",
+            (80, 21),
         ),
         Mode::Message(_) => (
             "Commit message",
-            "Describe the selected changes. This commit stays on the current branch.",
+            "Describe the changes to commit on the current branch.",
             "Enter: new line · Ctrl+S: review commit · Esc: back",
+            (96, 26),
         ),
         Mode::Confirm(input, _) => (
-            "Confirm file action",
-            explanation(&input.action),
+            match input.action.as_str() {
+                "stage" => "Confirm stage",
+                "unstage" => "Confirm unstage",
+                "commit" => "Confirm commit",
+                "stash" => "Confirm stash",
+                _ => "Confirm discard",
+            },
+            "Check the affected files and consequences before confirming.",
             "Ctrl+Y: confirm · Esc: cancel · ↑/↓ PgUp/PgDn: scroll",
+            (88, 24),
         ),
         Mode::Report(_, _) => (
             "File action result",
-            "Review the outcome before continuing. Unrelated files were not selected.",
+            "Review the outcome and any recovery instructions.",
             "Enter / Esc: working files · ↑/↓ PgUp/PgDn: scroll",
+            (88, 24),
         ),
     };
     let area = modal::Dialog {
@@ -72,7 +84,7 @@ pub fn draw(frame: &mut Frame, manager: &mut Manager) {
         subtitle,
         scope: &scope,
         actions,
-        size: (104, 30),
+        size,
     }
     .draw(frame);
     match &mut manager.mode {
@@ -108,7 +120,7 @@ pub fn draw(frame: &mut Frame, manager: &mut Manager) {
             area,
             ACTIONS
                 .iter()
-                .map(|(_, title)| format!("{title} · {} selected", manager.selected.len()))
+                .map(|(_, title, subtitle)| format!("{title}\n  {subtitle}"))
                 .collect(),
             *index,
             "",

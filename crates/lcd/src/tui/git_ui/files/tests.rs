@@ -123,9 +123,8 @@ fn working_files_and_destructive_confirmation_keep_scope_and_controls_on_resize(
                 })
                 .unwrap();
             if width >= 80 {
-                let text = terminal
-                    .backend()
-                    .buffer()
+                let buffer = terminal.backend().buffer();
+                let text = buffer
                     .content
                     .iter()
                     .map(|c| c.symbol())
@@ -136,6 +135,44 @@ fn working_files_and_destructive_confirmation_keep_scope_and_controls_on_resize(
                         && text.contains("Current branch: main")
                 );
                 assert!(text.contains("Esc"));
+                assert!(text.contains("Selected files: 1"));
+                let corners = ["╭", "╮", "╰", "╯"].map(|symbol| {
+                    let index = buffer
+                        .content
+                        .iter()
+                        .position(|c| c.symbol() == symbol)
+                        .unwrap();
+                    (index as u16 % width, index as u16 / width)
+                });
+                let [(left, top), (right, _), (_, bottom), _] = corners;
+                // All steps retain a centered rounded frame with background margins.
+                assert!(left > 0 && top > 0 && right < width - 1 && bottom < height - 1);
+                assert!((left as i32 - (width - right - 1) as i32).abs() <= 1);
+                assert!((top as i32 - (height - bottom - 1) as i32).abs() <= 1);
+                let row = |needle: &str| {
+                    buffer
+                        .content
+                        .chunks(width as usize)
+                        .position(|cells| {
+                            cells
+                                .iter()
+                                .map(|c| c.symbol())
+                                .collect::<String>()
+                                .contains(needle)
+                        })
+                        .unwrap()
+                };
+                assert!(row("Repository: a") < row("Selected files: 1"));
+                assert!(row("Selected files: 1") < row("Esc"));
+                if width == 120 {
+                    let expected = match manager.mode {
+                        Mode::List => (104, 30),
+                        Mode::Actions(_) => (80, 21),
+                        Mode::Message(_) => (96, 26),
+                        Mode::Confirm(..) | Mode::Report(..) => (88, 24),
+                    };
+                    assert_eq!((right - left + 1, bottom - top + 1), expected);
+                }
                 if matches!(manager.mode, Mode::Confirm(..)) {
                     assert!(
                         text.contains("PERMANENT")
