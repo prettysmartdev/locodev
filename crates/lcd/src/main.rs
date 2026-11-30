@@ -50,7 +50,9 @@ enum Action {
     Cancel { operation: i64 },
     #[command(hide = true)]
     TaskWorker { action: String, operation: i64 },
-    /// Coordinated Git: inspect/prepare/show/save/commit/push/pr/links
+    #[command(hide = true)]
+    GitFilesWorker { repo: String, operation: i64 },
+    /// Coordinated Git: files/file-action/inspect/prepare/show/save/commit/push/pr/links
     Git {
         action: String,
         group: String,
@@ -130,12 +132,27 @@ fn entry() -> Result<()> {
         ensure!(
             matches!(
                 args.command,
-                Some(Action::Supervise | Action::GitWorker { .. } | Action::TaskWorker { .. })
+                Some(
+                    Action::Supervise
+                        | Action::GitWorker { .. }
+                        | Action::GitFilesWorker { .. }
+                        | Action::TaskWorker { .. }
+                )
             ),
             "snapshot input is only for supervise"
         );
         let mut source = String::new();
         io::stdin().read_to_string(&mut source)?;
+        let file_input = if matches!(args.command, Some(Action::GitFilesWorker { .. })) {
+            let (profile_source, input) = source
+                .split_once('\0')
+                .context("Missing file worker payload")?;
+            let input = input.to_owned();
+            source = profile_source.to_owned();
+            Some(input)
+        } else {
+            None
+        };
         let path = args
             .profile
             .as_ref()
@@ -152,6 +169,19 @@ fn entry() -> Result<()> {
             source,
         )?;
         let context = context.with_operation(args.operation_id);
+        if let Some(Action::GitFilesWorker { repo, operation }) = &args.command {
+            return Application::new(
+                context,
+                Arc::new(adapters::Processes),
+                Arc::new(System),
+                Arc::new(lcd_engine::gh::SystemGitHost),
+            )
+            .git_files_worker(
+                repo,
+                file_input.as_deref().context("Missing file request")?,
+                *operation,
+            );
+        }
         if let Some(Action::TaskWorker { action, operation }) = &args.command {
             return Application::new(
                 context,
@@ -202,6 +232,7 @@ fn entry() -> Result<()> {
                 safe_text(&cli::execute(&app, command, args.request_id.as_deref())?.text)
             );
         }
+        Action::GitFilesWorker { .. } => anyhow::bail!("file workers require a snapshot payload"),
         Action::TaskWorker { action, operation } => app.task_worker(&action, operation)?,
         Action::Tui => tui::run(app)?,
         Action::Supervise => supervise(app.context().engine())?,
@@ -322,7 +353,7 @@ fn request(action: Action) -> Command {
         },
         Action::Cancel { operation } => Command::Cancel { operation },
         Action::TaskWorker { .. } => unreachable!("internal worker"),
-        Action::GitWorker { .. } => unreachable!("internal worker"),
+        Action::GitWorker { .. } | Action::GitFilesWorker { .. } => unreachable!("internal worker"),
         Action::Preview => Command::Preview,
         Action::Apply { generation } => Command::Apply { generation },
         Action::Validate => Command::Validate,

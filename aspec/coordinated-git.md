@@ -16,11 +16,11 @@ lcd git show checkout ''
 lcd git links checkout 17              # separately retry sibling-link updates
 ```
 
-Every effects command acknowledges worker acceptance. `show` reports completion, per-repo errors, confirmed results and the current revision. Detached workers continue after the frontend exits. If startup fails before the worker can acquire ownership, inspect `data/git-worker.log` in the selected home. Stop services explicitly with `lcd down` before reviewing/applying Git changes; restart with `lcd up` afterward. Managed Git uses both canonical worktree leases and common Git-directory leases, shared with configured mutations. All participating environments must use the same data home.
+Every group effects command acknowledges worker acceptance. `show` reports completion, per-repo errors, confirmed results and the current revision. Detached workers continue after the frontend exits. If startup fails before the worker can acquire ownership, inspect `data/git-worker.log` in the selected home. Stop services explicitly with `lcd down` before reviewing/applying Git changes; restart with `lcd up` afterward. Managed Git uses both canonical worktree leases and common Git-directory leases, shared with configured mutations. All participating environments must use the same data home.
 
-In the TUI, press Ctrl+G or choose **git** in the command palette. **New change** asks only for a shared branch name, then opens repository and file checkboxes. Existing changes are selected by branch, phase and repository names. Tab/Shift+Tab switches repositories; arrows select a field or file; Enter/Space toggles a checkbox or opens a field. Branch, remote, base, commit message, PR title and PR body have dedicated editors. Multiline fields wrap at word boundaries; all four arrows navigate visual lines, including soft wraps. Home/End move to the visual line ends. Esc returns to the form, preserving edits. Ctrl+S on the form validates and shows a readable review. Drafts save automatically and reopen after detach.
+In the TUI, press Ctrl+G or choose **git** in the command palette. **New change** asks for a shared branch name, then opens **Working files** before creating the draft. Handle existing changes per repository, or Ctrl+N to keep remaining files as-is and continue to the repository/file form. Cleanup commits stay on the current branch; creating the draft does not switch branches. Existing changes are selected by branch, phase and repository names. Tab/Shift+Tab switches repositories; arrows select a field or file; Enter/Space toggles a checkbox or opens a field. Branch, remote, base, commit message, PR title and PR body have dedicated editors. Multiline fields wrap at word boundaries; all four arrows navigate visual lines, including soft wraps. Home/End move to the visual line ends. Esc returns to the form, preserving edits. Ctrl+S on the form validates and shows a readable review. Drafts save automatically and reopen after detach.
 
-All Git steps use appropriately sized rounded modals with a title, subtitle, repository scope and footer actions. Commit, push, PR and links load the selected change afresh and show a readable review. Enter opens a separate confirmation with affected repositories and destinations; Ctrl+Y executes the reviewed revision, while Esc returns to review. Repeated Enter does not execute. IDs, revisions and serialized documents are carried internally. **Review change** and result modals refresh durable per-repository progress automatically without blocking input; failed reads retain the previous snapshot and display a retry notice. Closing a modal does not cancel a detached worker. **Edit change** restores the saved form. Files that require manual reconciliation are marked with an explanation. The ordinary palette remains available for status/down and other actions.
+All Git steps use appropriately sized rounded modals with a title, subtitle, repository scope and footer actions. Review, commit, push, PR and links first show current working files per repository. Ctrl+N continues to the selected change’s review. F reopens working files from forms, reviews, confirmations and results. Enter opens a separate confirmation with affected repositories and destinations; Ctrl+Y executes the reviewed revision, while Esc returns to review. Repeated Enter does not execute. IDs, revisions and serialized documents are carried internally. **Review change** and result modals refresh durable per-repository progress automatically without blocking input; failed reads retain the previous snapshot and display a retry notice. Closing a modal does not cancel a detached worker. **Edit change** restores the saved form. Files that require manual reconciliation are marked with an explanation. The ordinary palette remains available for status/down and other actions.
 
 CLI inline authoring accepts per-repo branches, bases, file selections, messages, titles and multiline bodies. A line containing `.` ends multiline input; blank initial input retains the existing value. The compact file prompt uses comma-separated paths. For paths containing commas/newlines, or complete editing of every field, use the TUI file picker and forms or explicit document input:
 
@@ -31,7 +31,7 @@ lcd git show checkout '' > /tmp/checkout.toml
 lcd git save checkout "$(cat /tmp/checkout.toml)"
 ```
 
-A repo's nonempty `branch` overrides the shared branch. Set it to `""` before saving to inherit the group branch. Each repo has its own remote and base; base is discovered from origin/HEAD when available and must otherwise be authored. Remove unwanted repositories before the first commit. An empty file selection explicitly includes a clean repo with existing commits. New untracked files must first be staged explicitly with Git. Staged deletions (including the old paths of staged renames) can be selected by their original paths. Selection is whole-file: partially staged selected paths, directories and path traversal are rejected before effects. Ordinary literal filenames, including leading hyphens and embedded newlines, are supported in TOML. Unselected staging and untracked files survive.
+A repo's nonempty `branch` overrides the shared branch. Set it to `""` before saving to inherit the group branch. Each repo has its own remote and base; base is discovered from origin/HEAD when available and must otherwise be authored. Remove unwanted repositories before the first commit. An empty file selection explicitly includes a clean repo with existing commits. New untracked files must first be staged with **Working files → Add / stage** or Git. Staged deletions (including the old paths of staged renames) can be selected by their original paths. Selection is whole-file: partially staged selected paths must first be explicitly staged as whole files or unstaged using Working files. Directories and path traversal are rejected before effects. Ordinary literal filenames, including leading hyphens and embedded newlines, are supported in TOML. Unselected staging and untracked files survive.
 
 Save performs preflight and records HEAD, canonical path, source branch, index/worktree fingerprint, selected tree and destination. Review the resulting document before submitting its revision. Dirty trees are allowed with explicit file selections; detached HEADs, merge/rebase state, conflicts, existing conflicting target branches, changed reviewed inputs and different/multiple push URLs require manual repair. `git save` does not stage user files: it computes the selected tree in a temporary index. The application adds a `Locodev-Group` trailer to authored commit messages for recovery. Hooks execute as in ordinary Git; a hook that changes the reviewed tree requires manual reconciliation.
 
@@ -48,3 +48,64 @@ Groups now retain the reviewed configuration generation. Saving or executing a g
 PR reconciliation validates the reviewed commit and typed PR state. An unrelated closed/merged PR on a reused branch does not satisfy a new submission. Created PR bodies include a stable submission marker, allowing a lost response to be reconciled even if that particular PR subsequently closed. Open PRs with a different head require manual reconciliation.
 
 Accepted Git operations remain uncertain in the operation journal until the worker commits its terminal result. `lcd cancel OPERATION` cancels the owned worker's current Git/gh command; inspect the group's partial outcome and reobserve before retrying. Detach remains observation-only. TUI draft saves occur off the input thread, expose saving/errors and flush before review or normal detach.
+
+
+## Working files
+
+Tab/Shift+Tab switches repositories. The current branch stays visible. Space
+selects paths, Ctrl+A selects all actionable files in the current repository, and
+Enter offers actions for that selection (or the highlighted file). R reloads the
+file list. Actions are whole-file operations:
+
+| Action | Effect |
+| --- | --- |
+| Add / stage | Stage the full working copy, including new untracked files. |
+| Unstage | Restore selected index entries to HEAD, keeping working copies. |
+| Commit on current branch | Stage and commit only the selected files using the authored message; other staged files stay staged. |
+| Stash | Save only selected tracked/untracked files and their staged state in a standard Git stash, then clean those paths. |
+| Discard | Permanently restore selected tracked paths and index entries to HEAD; delete selected untracked and newly added paths. |
+
+Every action previews the exact paths and current branch and requires Ctrl+Y.
+Enter cannot confirm an effect. In the commit-message editor, Ctrl+S opens this
+confirmation. There is no implicit stash, repository-wide reset, or cleanup of
+unselected paths. Stash results include their object ID. Restore with
+`git stash apply --index STASH_ID` in that repository after committing or
+unstaging unrelated index changes; Git may reject an incompatible index. The
+stash is retained until explicitly dropped using Git.
+
+Both frontends use `git files REPO ''` to obtain a read-only TOML snapshot and
+`git file-action REPO REQUEST` to apply an explicitly reviewed request. For example:
+
+```sh
+lcd git files api '' > /tmp/api-files.toml
+# Read the snapshot and copy its review/generation fields into a request.
+# Choose exact file names; do not copy paths you have not reviewed.
+lcd git file-action api "$(cat /tmp/api-request.toml)"
+```
+
+The request has this shape (replace the two tokens with the snapshot values):
+
+```toml
+action = "stage" # stage, unstage, commit, stash, discard
+files = ["src/new-file.rs"]
+review = "REVIEW_FROM_SNAPSHOT"
+generation = "GENERATION_FROM_SNAPSHOT"
+message = "" # required for commit
+```
+
+The shared application validates the generation and current repository evidence
+under its worktree/common-directory mutation leases. Evidence includes branch,
+HEAD, index/working changes, and untracked file contents. Changed evidence refuses
+the request before effects. File operations run in owned detached workers with
+cancellation and durable operation outcomes. CLI waits for the outcome; losing
+the frontend does not stop a confirmed operation. Do not retry an uncertain
+operation without inspecting files and history. An unsuccessful commit may have
+staged the selected files; a stash cleanup failure reports the saved stash ID.
+
+A file action on an unfinished change returns it to editing for a fresh save and
+review, preserving authored fields and removing vanished paths from selection.
+Once a group has started, file actions do not rewrite its recorded commit/PR
+outcomes; prepare another change to submit newer commits. Resolve detached or
+unborn HEAD, conflicts, merges/rebases, submodules and non-UTF8/special files in
+Git first. Running services must be stopped explicitly before a conflicting file
+mutation. No service is stopped automatically.

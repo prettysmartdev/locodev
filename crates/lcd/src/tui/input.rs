@@ -55,6 +55,9 @@ pub(super) fn handle(
                     KeyCode::Esc => {
                         s.modal = Modal::GitMenu(0);
                     }
+                    KeyCode::Char('f') if !s.busy() => {
+                        super::git_ui::open_result(s, app, done_tx);
+                    }
                     KeyCode::Char('e') if !s.busy() && s.git_editable => {
                         if let Some(id) = s.git_selected.clone() {
                             super::git_ui::edit(s, app, done_tx, id);

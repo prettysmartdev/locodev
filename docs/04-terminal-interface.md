@@ -29,3 +29,16 @@ Ctrl+S swaps the large pane between Live logs and Operation output. Scroll eithe
 Ctrl+U opens start confirmation (Enter starts, Esc cancels). A second Ctrl+C exits after successful shutdown and draft saving; errors keep the TUI open for inspection and retry.
 
 Git changes are selected by branch and repository names; internal IDs and revisions are never typed. New change asks for a branch, then opens repository/file checkboxes. Tab switches repositories; arrows select fields and files; Enter edits a field or toggles a checkbox. Commit messages and PR bodies have word-aware wrapping, Unicode-aware left/right movement and up/down movement across visual wrapped lines. Home/End follow visual lines. Esc returns to the form with edits preserved; Ctrl+S on the form validates and shows the review. Drafts save automatically. Each effect loads fresh evidence and requires Enter on its review screen.
+
+
+Git **Working files** is shown before new drafts and before a selected change's
+review. F also opens it from Git forms, reviews, confirmations and results.
+Tab/Shift+Tab switches repositories; Space selects files, Ctrl+A selects all
+in the current repo, and Enter chooses stage, unstage, current-branch commit,
+stash, or discard. Every action requires a path-scoped Ctrl+Y confirmation.
+File actions use a compact rounded picker with short descriptions; message
+editors and file lists have more room. Confirmations name the action and keep
+the repository, current branch, selected-file count, and controls visible.
+Ctrl+N continues the workflow with remaining files as-is. Commit messages use
+Ctrl+S to continue to confirmation. R refreshes file evidence. See
+[working files](../aspec/coordinated-git.md#working-files) for semantics and CLI use.

@@ -13,7 +13,7 @@ pub(super) fn group() -> GitGroup {
     }
     toml::from_str(&text).unwrap()
 }
-fn app(dir: &std::path::Path) -> Application {
+pub(super) fn app(dir: &std::path::Path) -> Application {
     std::fs::create_dir(dir.join("api")).unwrap();
     let profile = dir.join("profile.toml");
     std::fs::write(&profile, format!("schema=1\nname='modal'\nroot={dir:?}\ndefault_variant='dev'\n[variants.dev]\napi='dev'\n[repos.api]\npath='api'\n[repos.api.variants.dev]\ncommand={{argv=['true']}}\n")).unwrap();
@@ -128,11 +128,6 @@ fn every_flow_uses_a_scoped_modal_and_survives_resize() {
             names: vec!["api".into(), "web".into()],
             index: 1,
         },
-        Screen::Inspect {
-            repo: "api".into(),
-            files: vec![],
-            index: 0,
-        },
         Screen::Edit(form.clone()),
     ];
     for row in 1..7 {
@@ -203,4 +198,42 @@ fn repository_choices_do_not_wait_for_live_status() {
     );
     choose("prepare", &mut state, &app, &tx);
     assert_eq!(state.git_scope, "Profile repositories (1): api");
+}
+
+#[test]
+fn previously_selected_file_can_be_deselected_after_unstaging_makes_it_untracked() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = app(dir.path());
+    let drafts = Drafts::new();
+    let (tx, _) = mpsc::channel();
+    let mut state = State::default();
+    let mut form = Form::new(GitEdit {
+        id: "change".into(),
+        group: group(),
+        files: vec![
+            vec![lcd_app::GitFile {
+                path: "source.rs".into(),
+                note: "untracked".into(),
+                selectable: false,
+            }],
+            vec![],
+        ],
+        included: vec![true, true],
+    });
+    form.row = 7;
+    handle(
+        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+        Screen::Edit(form),
+        &mut state,
+        &app,
+        &tx,
+        &drafts,
+    );
+    let Modal::Git(screen) = state.modal else {
+        panic!()
+    };
+    let Screen::Edit(form) = *screen else {
+        panic!()
+    };
+    assert!(form.data.group.repos[0].files.is_empty());
 }

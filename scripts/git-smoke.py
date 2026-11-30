@@ -80,8 +80,10 @@ command={{argv=["true"]}}
         choose(terminal, 0)
         terminal.expect(b"Repository: api")
         terminal.send(b"\r")
-        terminal.expect(b"Changed files")
+        terminal.expect(b"Space: select")
         terminal.expect(b"source")
+        terminal.send(b"\x1b")
+        terminal.expect(b"Inspect files")
         terminal.send(b"\x1b")
         terminal.expect(b"Git operations")
         terminal.send(b"\x1b")
@@ -89,6 +91,8 @@ command={{argv=["true"]}}
         choose(terminal, 1)  # New change; no ID prompt
         terminal.expect(b"Shared branch name")
         terminal.send(b"feature/smoke\r")
+        terminal.expect(b"Space: select")
+        terminal.send(b"\x0e")
         terminal.expect(b"Include api")
         terminal.send(b"\x1b[B" * 7 + b"\r")  # select source
         terminal.send(b"\x1b[A" * 3 + b"\r")  # commit message
@@ -140,6 +144,8 @@ command={{argv=["true"]}}
             choose(terminal, 4 if phase == "commit" else 5)
             terminal.expect(b"Choose a change")
             terminal.send(b"\r")
+            terminal.expect(b"Space: select")
+            terminal.send(b"\x0e")
             terminal.expect(("Review · " + phase.title()).encode())
             terminal.expect(b"Repositories (1): api")
             terminal.send(b"\r")
@@ -160,6 +166,8 @@ command={{argv=["true"]}}
                 choose(terminal, 2)  # Reopen live review while the worker is running.
                 terminal.expect(b"Choose a change")
                 terminal.send(b"\r")
+                terminal.expect(b"Space: select")
+                terminal.send(b"\x0e")
                 terminal.expect(b"Status: push running")
                 release.touch()
             terminal.expect(("Status: " + phase + " completed").encode())
@@ -184,6 +192,8 @@ command={{argv=["true"]}}
             choose(terminal, index)
             terminal.expect(b"Choose a change")
             terminal.send(b"\r")
+            terminal.expect(b"Space: select")
+            terminal.send(b"\x0e")
             terminal.expect(("Review · " + title).encode())
             terminal.send(b"\r")
             terminal.expect(("Confirm · " + title).encode())

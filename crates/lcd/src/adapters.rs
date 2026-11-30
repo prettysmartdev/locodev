@@ -3,6 +3,26 @@ use anyhow::Result;
 use lcd_app::{EnvironmentContext, ProcessAdapter};
 pub struct Processes;
 impl ProcessAdapter for Processes {
+    fn launch_git_files(
+        &self,
+        context: &EnvironmentContext,
+        repo: &str,
+        input: &str,
+        operation: i64,
+    ) -> Result<Box<dyn lcd_app::GitWorkerHandle>> {
+        let payload = format!("{}\0{}", context.source(), input);
+        spawn_input(
+            context,
+            vec![
+                "git-files-worker".into(),
+                repo.into(),
+                operation.to_string().into(),
+            ],
+            Some(operation),
+            payload.as_bytes(),
+        )
+    }
+
     fn launch_task(
         &self,
         context: &EnvironmentContext,
@@ -59,6 +79,14 @@ fn spawn(
     tail: Vec<std::ffi::OsString>,
     operation: Option<i64>,
 ) -> Result<Box<dyn lcd_app::GitWorkerHandle>> {
+    spawn_input(context, tail, operation, context.source().as_bytes())
+}
+fn spawn_input(
+    context: &EnvironmentContext,
+    tail: Vec<std::ffi::OsString>,
+    operation: Option<i64>,
+    payload: &[u8],
+) -> Result<Box<dyn lcd_app::GitWorkerHandle>> {
     let e = context.engine();
     let mut args = vec![
         "--home".into(),
@@ -77,7 +105,7 @@ fn spawn(
     Ok(Box::new(GitWorker(lcd_engine::detached::spawn(
         &std::env::current_exe()?,
         &args,
-        context.source().as_bytes(),
+        payload,
         &e.home
             .join(format!("data/worker-{}.log", operation.unwrap_or(0))),
     )?)))

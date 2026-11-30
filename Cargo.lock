@@ -742,6 +742,7 @@ dependencies = [
  "lcd-store",
  "libc",
  "rusqlite",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",

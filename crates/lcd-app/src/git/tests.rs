@@ -631,3 +631,51 @@ fn typed_authoring_lists_changes_and_preserves_selection_and_unusual_paths() {
     assert_eq!(restored.group.repos[0].message, "Title\n\nMultiline body");
     assert_eq!(app.git_group(&id).unwrap().revision, draft.revision);
 }
+
+#[test]
+fn working_file_actions_reject_stale_reviews_and_are_repository_scoped() {
+    let (dir, app) = fixture();
+    let snapshot = app.git_worktree("a").unwrap();
+    let request = GitFileAction {
+        action: "discard".into(),
+        files: vec!["untracked".into()],
+        review: snapshot.review,
+        generation: snapshot.generation,
+        message: String::new(),
+    };
+    fs::write(dir.path().join("a/untracked"), "new content after review").unwrap();
+    assert!(
+        app.apply_file_action("a", &request)
+            .unwrap_err()
+            .to_string()
+            .contains("changed since review")
+    );
+    assert!(dir.path().join("a/untracked").exists());
+    let mut request = request;
+    request.review = app.git_worktree("a").unwrap().review;
+    let b_before = run(&dir.path().join("b"), &["status", "--porcelain", "-z"]).unwrap();
+    app.apply_file_action("a", &request).unwrap();
+    assert!(!dir.path().join("a/untracked").exists());
+    assert_eq!(
+        run(&dir.path().join("b"), &["status", "--porcelain", "-z"]).unwrap(),
+        b_before
+    );
+    assert!(app.apply_file_action("a", &request).is_err());
+}
+#[test]
+fn file_actions_share_mutation_locks_and_generation_checks() {
+    let (_dir, app) = fixture();
+    let snapshot = app.git_worktree("a").unwrap();
+    let mut request = GitFileAction {
+        action: "stage".into(),
+        files: vec!["untracked".into()],
+        review: snapshot.review,
+        generation: snapshot.generation,
+        message: String::new(),
+    };
+    let lease = app.context.engine().git_leases_for(&["a".into()]).unwrap();
+    assert!(app.apply_file_action("a", &request).is_err());
+    drop(lease);
+    request.generation = "stale".into();
+    assert!(app.apply_file_action("a", &request).is_err());
+}
