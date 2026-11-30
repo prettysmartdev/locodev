@@ -2,8 +2,7 @@ use super::state::{Modal, State};
 use ratatui::{
     Frame,
     style::{Color, Modifier, Style},
-    text::Line,
-    widgets::{Block, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{Block, Clear, List, ListItem, ListState},
 };
 
 pub fn urls(s: &State) -> Vec<(String, String, String)> {
@@ -46,47 +45,6 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 items,
                 *index,
             )
-        }
-        Modal::GitResult => {
-            let title = "Git result · ↑/↓ scroll · E: edit change · Esc: operations";
-            let text = s
-                .git_output
-                .visible(area.height.saturating_sub(2) as usize)
-                .to_string();
-            let lines = text
-                .lines()
-                .map(|line| {
-                    let color = if line.starts_with("ERROR")
-                        || line.starts_with("error =")
-                        || line.starts_with("worker_error =")
-                    {
-                        Color::Red
-                    } else if line.starts_with("[[")
-                        || line.starts_with("SUCCESS")
-                        || line.starts_with("GROUP")
-                        || line.starts_with("CHANGE")
-                        || line.starts_with("REPOSITORY")
-                    {
-                        Color::Cyan
-                    } else if line.starts_with("revision")
-                        || line.starts_with("branch")
-                        || line.starts_with("files")
-                        || line.starts_with("RUNNING")
-                    {
-                        Color::Yellow
-                    } else {
-                        Color::Reset
-                    };
-                    Line::styled(line.to_string(), style(color))
-                })
-                .collect::<Vec<_>>();
-            frame.render_widget(
-                Paragraph::new(lines)
-                    .scroll((0, s.git_output.horizontal))
-                    .block(Block::bordered().title(crate::safe_text(title))),
-                area,
-            );
-            return;
         }
         _ => return,
     };

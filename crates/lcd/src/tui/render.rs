@@ -52,7 +52,8 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
         Modal::GitMenu(index) => {
             s.git_menu_columns = super::git_menu::draw(frame, *index);
         }
-        Modal::Urls(_) | Modal::GitResult => super::dialogs::draw(frame, s),
+        Modal::Urls(_) => super::dialogs::draw(frame, s),
+        Modal::GitResult => super::git_ui::draw_result(frame, s),
         Modal::Palette { index, query } => {
             let rect = chrome::centered(area, 64, 18);
             frame.render_widget(Clear, rect);
@@ -100,7 +101,13 @@ pub fn draw(frame: &mut Frame, s: &mut State) {
                 parts[2],
             );
         }
-        Modal::Git(screen) => super::git_ui::draw(frame, screen, &s.draft_status),
+        Modal::Git(screen) => super::git_ui::draw(
+            frame,
+            screen,
+            &s.draft_status,
+            &s.git_scope,
+            &s.git_poll_error,
+        ),
         Modal::Input {
             action,
             fields,

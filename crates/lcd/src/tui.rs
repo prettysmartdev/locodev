@@ -98,9 +98,11 @@ pub fn run(mut app: Application) -> Result<()> {
     let (progress_tx, progress_rx) = mpsc::sync_channel::<String>(64);
     let dropped = Arc::new(AtomicUsize::new(0));
     let (refresh_tx, refresh_rx) = mpsc::sync_channel(1);
+    let mut git_progress = git_ui::ProgressView::default();
     let mut pending = false;
     let mut refresh = Instant::now() - Duration::from_secs(1);
     loop {
+        git_progress.tick(&mut s, &app);
         for text in progress_rx.try_iter().take(64) {
             s.output.append(&text);
         }
@@ -155,14 +157,16 @@ pub fn run(mut app: Application) -> Result<()> {
                     }
                     let preview = result.as_ref().ok().and_then(|r| r.preview.clone());
                     if s.active.get(&id).is_some_and(|name| name == "git") {
+                        s.git_error = result.is_err();
                         let text = match &result {
                             Ok(response) => {
-                                format!("SUCCESS / REVIEW\n{}", response.text)
+                                format!("Request accepted\n{}", response.text)
                             }
                             Err(error) => {
                                 format!("ERROR\n{error}")
                             }
                         };
+                        s.git_result_text = text.clone();
                         s.git_output.replace(&text);
                         s.git_output.top = 0;
                         s.git_output.follow = false;
@@ -170,7 +174,10 @@ pub fn run(mut app: Application) -> Result<()> {
                     let prepared = result.is_ok()
                         && git.as_ref().is_some_and(|(action, _)| action == "prepare");
                     s.finish(id, revision, preview);
-                    if prepared && let Some((_, group)) = git {
+                    if prepared
+                        && matches!(s.modal, Modal::GitResult)
+                        && let Some((_, group)) = git
+                    {
                         git_ui::edit(&mut s, &app, &done_tx, group);
                     }
                     if revision == s.revision {
@@ -403,9 +410,17 @@ pub fn run(mut app: Application) -> Result<()> {
             };
             if let Command::Git { action, group, .. } = &command {
                 s.git_selected = Some(group.clone());
-                s.git_output.replace(&format!(
-                    "RUNNING · {action}\nWaiting for application result…"
-                ));
+                s.git_epoch += 1;
+                s.git_action = action.clone();
+                s.git_phase.clear();
+                s.git_editable = matches!(action.as_str(), "save" | "prepare");
+                s.git_error = false;
+                s.git_poll_error.clear();
+                s.git_result_text = format!(
+                    "Submitting {}…\nWaiting for application acceptance.",
+                    action
+                );
+                s.git_output.replace(&s.git_result_text);
                 s.git_output.top = 0;
                 s.git_output.follow = false;
                 s.modal = Modal::GitResult;
@@ -443,10 +458,10 @@ pub fn run(mut app: Application) -> Result<()> {
                     .map(|mut response| {
                         if let Some((action, id)) = &git {
                             response.text = match next.git_group(id) {
-                                Ok(group) => git_ui::summary(&group),
-                                Err(_) => format!(
-                                    "{action} accepted. Choose Review change to refresh progress."
-                                ),
+                                Ok(group) => git_ui::status(&group),
+                                Err(_) => {
+                                    format!("{action} accepted. Waiting for repository status…")
+                                }
                             };
                         }
                         response

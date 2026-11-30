@@ -14,6 +14,15 @@ pub struct GitEdit {
     pub included: Vec<bool>,
 }
 impl Application {
+    /// Repositories available to Git in the selected profile, before live status arrives.
+    pub fn git_repositories(&self) -> Result<Vec<String>> {
+        let engine = self.context.engine();
+        Ok(lcd_plan::plan(&engine.profile, &engine.variant)?
+            .into_iter()
+            .map(|step| step.repo)
+            .collect())
+    }
+
     pub fn git_groups(&self) -> Result<Vec<(String, Group)>> {
         Ok(self.git_db()?.git_groups(&self.context.engine().key)?)
     }

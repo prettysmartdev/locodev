@@ -7,11 +7,18 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import shlex
 from terminal_fixture import Terminal
 
 LCD = pathlib.Path(__file__).resolve().parents[1] / "target/debug/lcd"
 with tempfile.TemporaryDirectory(prefix="lcd-git-") as temporary:
     root = pathlib.Path(temporary)
+    fake_bin = root / "bin"
+    fake_bin.mkdir()
+    fake_gh = fake_bin / "gh"
+    fake_gh.write_text("#!/bin/sh\necho 'fixture: hosting unavailable' >&2\nexit 1\n")
+    fake_gh.chmod(0o755)
+    os.environ["PATH"] = str(fake_bin) + os.pathsep + os.environ["PATH"]
     repo = root / "api"
     repo.mkdir()
 
@@ -70,20 +77,33 @@ command={{argv=["true"]}}
 
     terminal = open_tui()
     try:
+        choose(terminal, 0)
+        terminal.expect(b"Repository: api")
+        terminal.send(b"\r")
+        terminal.expect(b"Changed files")
+        terminal.expect(b"source")
+        terminal.send(b"\x1b")
+        terminal.expect(b"Git operations")
+        terminal.send(b"\x1b")
+        wait_for(terminal, lambda: "Git operations" not in ' '.join(''.join(r) for r in terminal.screen))
         choose(terminal, 1)  # New change; no ID prompt
-        terminal.expect(b"shared branch name")
+        terminal.expect(b"Shared branch name")
         terminal.send(b"feature/smoke\r")
         terminal.expect(b"Include api")
         terminal.send(b"\x1b[B" * 7 + b"\r")  # select source
         terminal.send(b"\x1b[A" * 3 + b"\r")  # commit message
-        terminal.expect(b"Arrow keys: move")
+        terminal.expect(b"Arrows: move")
         terminal.send(b"Smoke commit\r\rMultiline authored body")
         terminal.send(b"\x1b")
-        wait_for(terminal, lambda: "Arrow keys: move" not in ' '.join(''.join(r) for r in terminal.screen))
+        wait_for(terminal, lambda: "Arrows: move" not in ' '.join(''.join(r) for r in terminal.screen))
         terminal.send(b"\x1b[A\r")  # base branch
-        terminal.expect(b"Arrow keys: move")
+        terminal.expect(b"Arrows: move")
         terminal.send(b"main\r")
-        wait_for(terminal, lambda: "Arrow keys: move" not in ' '.join(''.join(r) for r in terminal.screen))
+        wait_for(terminal, lambda: "Arrows: move" not in ' '.join(''.join(r) for r in terminal.screen))
+        terminal.send(b"\x1b[B" * 2 + b"\r")  # PR title
+        terminal.expect(b"PR title")
+        terminal.send(b"Smoke PR\r")
+        wait_for(terminal, lambda: "Arrows: move" not in ' '.join(''.join(r) for r in terminal.screen))
         terminal.close()
     finally:
         if terminal.process.poll() is None:
@@ -95,29 +115,54 @@ command={{argv=["true"]}}
     terminal = open_tui()
     try:
         choose(terminal, 3)  # Edit change; select by branch
-        terminal.expect(b"Choose change")
+        terminal.expect(b"Choose a change")
         terminal.expect(b"feature/smoke")
         terminal.send(b"\r")
         terminal.expect(b"Include api")
         terminal.expect(b"Multiline authored body")
         terminal.send(b"\x13")
-        terminal.expect(b"SUCCESS / REVIEW")
+        terminal.expect(b"Status: draft")
         wait_for(terminal, lambda: stored()[1] is None)
         terminal.close()
     finally:
         if terminal.process.poll() is None:
             terminal.process.kill()
             terminal.process.wait()
+    # Hold a local push so automatic running -> completed updates are observable.
+    release = root / "release-push"
+    hook = origin / "hooks/pre-receive"
+    hook.write_text("#!/bin/sh\ni=0\nwhile [ ! -f " + shlex.quote(str(release)) + " ]; do\n i=$((i+1)); [ $i -lt 200 ] || exit 1\n sleep 0.05\ndone\n")
+    hook.chmod(0o755)
     for phase in ("commit", "push"):
         group = tomllib.loads(lcd("show", group_id))
         terminal = open_tui()
         try:
             choose(terminal, 4 if phase == "commit" else 5)
-            terminal.expect(b"Choose change")
+            terminal.expect(b"Choose a change")
             terminal.send(b"\r")
-            terminal.expect(("Review " + phase).encode())
-            terminal.send(b"\r")  # TUI carries the reviewed revision internally
-            terminal.expect(b"SUCCESS / REVIEW")
+            terminal.expect(("Review · " + phase.title()).encode())
+            terminal.expect(b"Repositories (1): api")
+            terminal.send(b"\r")
+            terminal.expect(("Confirm · " + phase.title()).encode())
+            terminal.send(b"\r")  # Repeated Enter must not execute.
+            terminal.send(b"\x1b")
+            terminal.expect(("Review · " + phase.title()).encode())
+            assert tomllib.loads(lcd("show", group_id))["phase"] == group["phase"]
+            terminal.send(b"\r")
+            terminal.expect(b"Ctrl+Y: confirm")
+            terminal.send(b"\x19")
+            if phase == "push":
+                terminal.expect(b"Status: push running")
+                terminal.send(b"\x1b")
+                terminal.expect(b"Git operations")
+                terminal.send(b"\x1b")
+                wait_for(terminal, lambda: "Git operations" not in ' '.join(''.join(r) for r in terminal.screen))
+                choose(terminal, 2)  # Reopen live review while the worker is running.
+                terminal.expect(b"Choose a change")
+                terminal.send(b"\r")
+                terminal.expect(b"Status: push running")
+                release.touch()
+            terminal.expect(("Status: " + phase + " completed").encode())
             terminal.close()
         finally:
             if terminal.process.poll() is None:
@@ -133,8 +178,25 @@ command={{argv=["true"]}}
             time.sleep(0.05)
         else:
             raise AssertionError(group)
+    for index, title, phase in [(6, "Create PRs", "pr"), (7, "Update links", "links")]:
+        terminal = open_tui()
+        try:
+            choose(terminal, index)
+            terminal.expect(b"Choose a change")
+            terminal.send(b"\r")
+            terminal.expect(("Review · " + title).encode())
+            terminal.send(b"\r")
+            terminal.expect(("Confirm · " + title).encode())
+            terminal.send(b"\x19")
+            terminal.expect(("Status: " + phase + " needs attention").encode())
+            terminal.expect(b"fixture: hosting unavailable")
+            terminal.close()
+        finally:
+            if terminal.process.poll() is None:
+                terminal.process.kill()
+                terminal.process.wait()
     assert group["repos"][0]["pushed"]
     assert git("rev-parse", "HEAD").strip() == git(
         "rev-parse", "refs/heads/feature/smoke", cwd=origin
     ).strip()
-print("Git editor detach/reconnect and detached commit/push smoke passed")
+print("Git modal flows, confirmations, draft reconnect, live push progress and hosting failure recovery passed")

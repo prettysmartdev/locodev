@@ -55,10 +55,27 @@ navigate panes. Ctrl+G (or **git** in the Ctrl+P palette) opens a large, centere
 Git modal with rounded action cards. Each card has a short title and subtitle; use all four arrow keys to move through the grid, Enter to
 choose, and Esc to close. Narrow terminals use one column, and shorter terminals
 scroll the cards to keep the selection visible. Actions include inspect, new
-change, review, edit, commit, push, draft PRs, and links. Git results
-have a full-screen, color-coded, scrollable view (respects `NO_COLOR`). Commit,
-push, PR and link actions show the group for review before Enter executes the
-selected change; Esc cancels. Changes are selected by branch, with IDs and revisions handled internally. Repository/file checkboxes and dedicated text fields replace document editing. Multiline editors wrap at words and support all four arrow keys across wrapped lines; Esc returns to the form, and Ctrl+S on the form saves for review.
+change, review, edit, commit, push, draft PRs, and links.
+
+Every Git step uses a rounded modal with a short title, explanation, repository
+scope, and actions at the bottom. Small branch and field prompts use compact
+modals; file selection, multiline editors, reviews, and results use larger ones.
+Tab/Shift+Tab changes repositories in the form; the header names the repository
+being edited and the included repositories. Esc leaves a field while preserving
+its draft. Ctrl+S on the form validates and saves the selection for review.
+
+Commit, push, PR creation, and link updates show a review, then a separate
+confirmation listing the affected repositories and destinations. Enter continues
+to confirmation; **Ctrl+Y confirms**, and Esc returns to review. Repeated Enter
+cannot run an important action. Creating a new draft does not create branches;
+that happens when committing. IDs and revisions are handled internally.
+
+Results and **Review change** refresh repository progress automatically, including
+partial successes and errors. Closing a progress modal leaves background work
+running. Use arrows or PgUp/PgDn to scroll; results also support Home/End.
+Status refresh failures are shown while the last observed state remains visible.
+All text respects `NO_COLOR`.
+
 Ctrl+O (or **urls** in the palette) lists named URLs for the current profile
 variant across repositories; use arrows and Enter to open one in the browser.
 Configured URLs are listed without claiming that their HTTP endpoints are healthy.
